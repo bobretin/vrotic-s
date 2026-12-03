@@ -1887,6 +1887,8 @@ GameObject:
   - component: {fileID: 145450685}
   - component: {fileID: 145450687}
   - component: {fileID: 145450686}
+  - component: {fileID: 145450689}
+  - component: {fileID: 145450688}
   m_Layer: 0
   m_Name: Background
   m_TagString: Untagged
@@ -1951,6 +1953,42 @@ CanvasRenderer:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 145450684}
   m_CullTransparentMesh: 1
+--- !u!65 &145450688
+BoxCollider:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 145450684}
+  m_Material: {fileID: 0}
+  m_IncludeLayers:
+    serializedVersion: 2
+    m_Bits: 0
+  m_ExcludeLayers:
+    serializedVersion: 2
+    m_Bits: 0
+  m_LayerOverridePriority: 0
+  m_IsTrigger: 1
+  m_ProvidesContacts: 0
+  m_Enabled: 1
+  serializedVersion: 3
+  m_Size: {x: 664.99994, y: 735.67993, z: 20}
+  m_Center: {x: 0, y: 0, z: 0}
+--- !u!114 &145450689
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 145450684}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 7ae6d32fd96616b45a99edf53d91ec95, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::RecipeSwipeHandler
+  flipper: {fileID: 1446228650}
+  swipeThreshold: 80
+  maxDistance: 5
 --- !u!1 &151510397
 GameObject:
   m_ObjectHideFlags: 0
@@ -5280,30 +5318,8 @@ PrefabInstance:
     m_RemovedComponents: []
     m_RemovedGameObjects: []
     m_AddedGameObjects: []
-    m_AddedComponents:
-    - targetCorrespondingSourceObject: {fileID: 1910844646688731094, guid: e1f0d4bc2d67ddb4295e73f51f3ca4f7, type: 3}
-      insertIndex: -1
-      addedObject: {fileID: 427008755}
+    m_AddedComponents: []
   m_SourcePrefab: {fileID: 100100000, guid: e1f0d4bc2d67ddb4295e73f51f3ca4f7, type: 3}
---- !u!1 &427008754 stripped
-GameObject:
-  m_CorrespondingSourceObject: {fileID: 1910844646688731094, guid: e1f0d4bc2d67ddb4295e73f51f3ca4f7, type: 3}
-  m_PrefabInstance: {fileID: 427008753}
-  m_PrefabAsset: {fileID: 0}
---- !u!114 &427008755
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 427008754}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 7ae6d32fd96616b45a99edf53d91ec95, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::RecipeSwipeHandler
-  flipper: {fileID: 1446228650}
-  swipeThreshold: 80
 --- !u!1 &430893808
 GameObject:
   m_ObjectHideFlags: 0

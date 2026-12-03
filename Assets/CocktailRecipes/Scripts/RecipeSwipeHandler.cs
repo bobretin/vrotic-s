@@ -1,11 +1,14 @@
+using System.Collections.Generic;
 using UnityEngine;
-using UnityEngine.EventSystems;
+using UnityEngine.XR.Interaction.Toolkit.Interactors;
 
 /// <summary>
-/// Swipes on the recipe board flip cards: left = next, right = prev.
-/// Works with XR ray interactor drags (XRUIInputModule) and with the mouse.
+/// Свайп по доске рецептов листает карточки: влево = следующая, вправо = предыдущая.
+/// Не использует EventSystem/XRUIInputModule — каждый кадр сам опрашивает
+/// NearFarInteractor'ы обеих рук: луч (raycast по коллайдеру доски) + состояние
+/// курка (uiPressInput). Работает и с XR Device Simulator, и с реальными контроллерами.
 /// </summary>
-public class RecipeSwipeHandler : MonoBehaviour, IBeginDragHandler, IDragHandler, IEndDragHandler
+public class RecipeSwipeHandler : MonoBehaviour
 {
     [Tooltip("Flipper that will receive Next/Prev calls.")]
     public RecipeCardFlipper flipper;
@@ -13,49 +16,83 @@ public class RecipeSwipeHandler : MonoBehaviour, IBeginDragHandler, IDragHandler
     [Tooltip("Минимальная длина свайпа в пикселях канваса.")]
     public float swipeThreshold = 80f;
 
-    Vector2 startLocal;
-    bool valid;
-    Canvas canvas;
+    [Tooltip("Максимальная дальность луча для начала свайпа, метры.")]
+    public float maxDistance = 5f;
+
+    Collider boardCollider;
+    NearFarInteractor activeInteractor;
+    float startX;
+    float currentX;
+    static List<NearFarInteractor> interactors;
 
     void Awake()
     {
-        canvas = GetComponentInParent<Canvas>();
+        boardCollider = GetComponent<Collider>();
+        if (boardCollider == null)
+            Debug.LogWarning("[RecipeSwipeHandler] Нет Collider на объекте " + name + " — свайп работать не будет.", this);
     }
 
-    Camera EventCamera(PointerEventData eventData)
+    void OnEnable()
     {
-        if (eventData.pressEventCamera != null)
-            return eventData.pressEventCamera;
-        if (canvas != null && canvas.worldCamera != null)
-            return canvas.worldCamera;
-        return Camera.main;
+        // Список интеракторов обновляем при включении доски (риг уже в сцене).
+        if (interactors == null)
+            interactors = new List<NearFarInteractor>();
+        interactors.Clear();
+        interactors.AddRange(FindObjectsByType<NearFarInteractor>(FindObjectsSortMode.None));
     }
 
-    public void OnBeginDrag(PointerEventData eventData)
+    void Update()
     {
-        valid = RectTransformUtility.ScreenPointToLocalPointInRectangle(
-            (RectTransform)transform, eventData.position, EventCamera(eventData), out startLocal);
+        if (flipper == null || boardCollider == null || interactors == null)
+            return;
+
+        if (activeInteractor == null)
+        {
+            // Ищем руку, у которой курок только что нажат и луч смотрит на доску.
+            foreach (var nfi in interactors)
+            {
+                if (nfi == null || !nfi.isActiveAndEnabled)
+                    continue;
+                if (!nfi.uiPressInput.ReadWasPerformedThisFrame())
+                    continue;
+                if (TryRaycastX(nfi, out float x))
+                {
+                    activeInteractor = nfi;
+                    startX = x;
+                    currentX = x;
+                    break;
+                }
+            }
+            return;
+        }
+
+        // Свайп уже идёт: обновляем конечную точку, пока луч попадает в доску.
+        if (!activeInteractor.isActiveAndEnabled || !activeInteractor.uiPressInput.ReadIsPerformed())
+        {
+            float dx = currentX - startX;
+            activeInteractor = null;
+            if (Mathf.Abs(dx) >= swipeThreshold)
+            {
+                if (dx < 0f)
+                    flipper.Next();   // свайп влево — следующая карточка
+                else
+                    flipper.Prev();   // свайп вправо — предыдущая
+            }
+            return;
+        }
+
+        if (TryRaycastX(activeInteractor, out float cx))
+            currentX = cx;
     }
 
-    public void OnDrag(PointerEventData eventData) { }
-
-    public void OnEndDrag(PointerEventData eventData)
+    bool TryRaycastX(NearFarInteractor nfi, out float localX)
     {
-        if (!valid || flipper == null)
-            return;
-
-        Vector2 endLocal;
-        if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(
-                (RectTransform)transform, eventData.position, EventCamera(eventData), out endLocal))
-            return;
-
-        float dx = endLocal.x - startLocal.x;
-        if (Mathf.Abs(dx) < swipeThreshold)
-            return;
-
-        if (dx < 0f)
-            flipper.Next();   // свайп влево — следующая карточка
-        else
-            flipper.Prev();   // свайп вправо — предыдущая
+        localX = 0f;
+        Transform t = nfi.transform;
+        var ray = new Ray(t.position, t.forward);
+        if (!boardCollider.Raycast(ray, out RaycastHit hit, maxDistance))
+            return false;
+        localX = transform.InverseTransformPoint(hit.point).x;
+        return true;
     }
 }
