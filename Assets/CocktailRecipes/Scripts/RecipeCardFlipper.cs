@@ -35,11 +35,17 @@ public class RecipeCardFlipper : MonoBehaviour, IScrollHandler
     public TMP_Text ingredientsText;
 
     [Header("Animation")]
+    [Min(0f), Tooltip("Половина длительности перелистывания в секундах.")]
     public float halfFlipDuration = 0.22f;
 
     readonly HashSet<Vector2Control> swipedSticks = new HashSet<Vector2Control>();
+    RectTransform currentContent;
+    RectTransform incomingContent;
+    UnityEngine.UI.Image incomingImage;
+    TMP_Text incomingTitle;
+    TMP_Text incomingIngredients;
+    Coroutine slide;
     int index;
-    bool flipping;
 
     void Awake()
     {
@@ -49,7 +55,7 @@ public class RecipeCardFlipper : MonoBehaviour, IScrollHandler
         if (!TryGetComponent<TrackedDeviceGraphicRaycaster>(out _))
             gameObject.AddComponent<TrackedDeviceGraphicRaycaster>();
 
-        // Луч остаётся на доске, пока её содержимое поворачивается при перелистывании.
+        // Луч остаётся на доске во время сдвига её содержимого.
         if (!TryGetComponent<Graphic>(out _))
             gameObject.AddComponent<Image>().color = Color.clear;
     }
@@ -57,7 +63,45 @@ public class RecipeCardFlipper : MonoBehaviour, IScrollHandler
     void Start()
     {
         if (recipes != null && recipes.Length > 0)
-            Apply();
+            ShowRecipe(index);
+
+        if (cardPivot == null)
+            return;
+
+        if (!cardPivot.TryGetComponent<UnityEngine.UI.RectMask2D>(out _))
+            cardPivot.gameObject.AddComponent<UnityEngine.UI.RectMask2D>();
+
+        currentContent = CreateContent("RecipeContent");
+        incomingContent = CreateContent("IncomingRecipeContent");
+        incomingContent.gameObject.SetActive(false);
+        incomingImage = PrepareGraphic(cocktailImage);
+        incomingTitle = PrepareGraphic(titleText);
+        incomingIngredients = PrepareGraphic(ingredientsText);
+    }
+
+    RectTransform CreateContent(string name)
+    {
+        var contentObject = new GameObject(name, typeof(RectTransform));
+        contentObject.layer = cardPivot.gameObject.layer;
+        var content = (RectTransform)contentObject.transform;
+        content.SetParent(cardPivot, false);
+        content.anchorMin = Vector2.zero;
+        content.anchorMax = Vector2.one;
+        content.pivot = cardPivot.pivot;
+        content.offsetMin = Vector2.zero;
+        content.offsetMax = Vector2.zero;
+        return content;
+    }
+
+    T PrepareGraphic<T>(T graphic) where T : UnityEngine.UI.MaskableGraphic
+    {
+        if (graphic == null)
+            return null;
+
+        graphic.maskable = true;
+        graphic.raycastTarget = false;
+        graphic.rectTransform.SetParent(currentContent, false);
+        return Instantiate(graphic, incomingContent, false);
     }
 
     void Update()
@@ -69,6 +113,11 @@ public class RecipeCardFlipper : MonoBehaviour, IScrollHandler
     void OnDisable()
     {
         swipedSticks.Clear();
+        if (slide != null)
+        {
+            StopCoroutine(slide);
+            ResetSlide();
+        }
     }
 
     public void OnScroll(PointerEventData eventData)
@@ -92,56 +141,64 @@ public class RecipeCardFlipper : MonoBehaviour, IScrollHandler
         if (horizontal < StickSwipeThreshold || horizontal <= Mathf.Abs(value.y) || !swipedSticks.Add(stick))
             return;
 
-        TryFlip(value.x < 0f ? 1 : -1);
+        TrySlide(value.x < 0f ? 1 : -1);
     }
 
-    public void Next() { TryFlip(1); }
-    public void Prev() { TryFlip(-1); }
+    public void Next() { TrySlide(1); }
+    public void Prev() { TrySlide(-1); }
 
-    void TryFlip(int dir)
+    void TrySlide(int direction)
     {
-        if (flipping || recipes == null || recipes.Length == 0)
+        if (!isActiveAndEnabled || slide != null || recipes == null || recipes.Length < 2)
             return;
-        StartCoroutine(FlipRoutine(dir));
+
+        int nextIndex = (index + direction + recipes.Length) % recipes.Length;
+        float duration = 2f * halfFlipDuration;
+        float width = cardPivot != null ? cardPivot.rect.width : 0f;
+        if (currentContent == null || duration <= 0f || width <= 0f)
+        {
+            ShowRecipe(nextIndex);
+            return;
+        }
+
+        slide = StartCoroutine(SlideRoutine(nextIndex, width * direction, duration));
     }
 
-    IEnumerator FlipRoutine(int dir)
+    IEnumerator SlideRoutine(int nextIndex, float distance, float duration)
     {
-        flipping = true;
+        ApplyRecipe(recipes[nextIndex], incomingImage, incomingTitle, incomingIngredients);
+        incomingContent.anchoredPosition = new Vector2(distance, 0f);
+        incomingContent.gameObject.SetActive(true);
 
-        // Первая половина поворота ставит карточку ребром.
-        for (float t = 0f; t < halfFlipDuration; t += Time.deltaTime)
+        for (float elapsed = 0f; elapsed < duration; elapsed += Time.unscaledDeltaTime)
         {
-            float k = EaseInOut(t / halfFlipDuration);
-            cardPivot.localEulerAngles = new Vector3(0f, Mathf.Lerp(0f, 90f * dir, k), 0f);
+            float offset = distance * Mathf.SmoothStep(0f, 1f, elapsed / duration);
+            currentContent.anchoredPosition = new Vector2(-offset, 0f);
+            incomingContent.anchoredPosition = new Vector2(distance - offset, 0f);
             yield return null;
         }
 
-        index = (index + dir + recipes.Length) % recipes.Length;
-        Apply();
-
-        // Вторая половина поворота разворачивает новую карточку к игроку.
-        for (float t = 0f; t < halfFlipDuration; t += Time.deltaTime)
-        {
-            float k = EaseInOut(t / halfFlipDuration);
-            cardPivot.localEulerAngles = new Vector3(0f, Mathf.Lerp(-90f * dir, 0f, k), 0f);
-            yield return null;
-        }
-
-        cardPivot.localEulerAngles = Vector3.zero;
-        flipping = false;
+        ShowRecipe(nextIndex);
+        ResetSlide();
     }
 
-    void Apply()
+    void ResetSlide()
     {
-        Recipe r = recipes[index];
-        if (cocktailImage != null) cocktailImage.sprite = r.image;
-        if (titleText != null) titleText.text = r.title;
-        if (ingredientsText != null) ingredientsText.text = r.ingredients;
+        currentContent.anchoredPosition = Vector2.zero;
+        incomingContent.gameObject.SetActive(false);
+        slide = null;
     }
 
-    static float EaseInOut(float t)
+    void ShowRecipe(int recipeIndex)
     {
-        return t * t * (3f - 2f * t);
+        index = recipeIndex;
+        ApplyRecipe(recipes[index], cocktailImage, titleText, ingredientsText);
+    }
+
+    static void ApplyRecipe(Recipe recipe, UnityEngine.UI.Image image, TMP_Text title, TMP_Text ingredients)
+    {
+        if (image != null) image.sprite = recipe.image;
+        if (title != null) title.text = recipe.title;
+        if (ingredients != null) ingredients.text = recipe.ingredients;
     }
 }
