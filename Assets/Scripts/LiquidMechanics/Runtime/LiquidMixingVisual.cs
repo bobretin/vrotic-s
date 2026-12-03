@@ -3,18 +3,31 @@ using UnityEngine.Rendering;
 
 namespace MultiBar.Liquids
 {
-    /// <summary>Shows the incoming colour on the surface, with mixing spirals and impact ripples.</summary>
+    /// <summary>
+    /// Shows where and what is being poured in: a soft tinted cloud with expanding ripples,
+    /// centred on the point where the stream lands (falls back to the surface centre).
+    /// Optional mixing swirls are available but off by default.
+    /// </summary>
     [DisallowMultipleComponent]
     public sealed class LiquidMixingVisual : MonoBehaviour
     {
         private const int SpiralCount = 2;
         private const int RippleCount = 3;
+        private const float ImpactMemorySeconds = 2.5f;
 
         [SerializeField, Range(16, 48)] private int segments = 28;
         [SerializeField, Range(24, 64)] private int rippleSegments = 40;
         [SerializeField, Min(0.001f)] private float lineWidth = 0.008f;
         [SerializeField, Min(0.001f)] private float rippleWidth = 0.005f;
         [SerializeField, Min(0.2f)] private float rippleDuration = 0.9f;
+
+        [Header("Impact look")]
+        [Tooltip("Spiral lines on the surface while mixing. Off by default.")]
+        [SerializeField] private bool showSwirls = false;
+        [Tooltip("Soft tinted cloud under the stream.")]
+        [SerializeField] private bool showCloud = true;
+        [SerializeField, Range(0f, 1f)] private float cloudOpacity = 0.45f;
+        [SerializeField, Range(0.1f, 0.9f)] private float cloudRadiusFactor = 0.42f;
 
         private LiquidContainer owner;
         private LineRenderer[] lines;
@@ -25,8 +38,18 @@ namespace MultiBar.Liquids
         private Mesh surfaceMesh;
         private MeshRenderer surfaceRenderer;
         private Material surfaceMaterial;
-        private Vector3[] surfaceVertices;
+        private Texture2D cloudTexture;
         private float animationTime;
+
+        private Vector3 impactPoint;
+        private float impactTime = -100f;
+
+        /// <summary>Called by the pouring source every frame the stream is landing.</summary>
+        public void SetImpactPoint(Vector3 worldPoint)
+        {
+            impactPoint = worldPoint;
+            impactTime = Time.time;
+        }
 
         public void Configure(LiquidContainer container)
         {
@@ -83,6 +106,7 @@ namespace MultiBar.Liquids
             return line;
         }
 
+        /// <summary>A unit-radius flat disc with UVs; it is scaled and moved, never rebuilt.</summary>
         private void EnsureSurfaceLayer()
         {
             if (surfaceObject != null) return;
@@ -95,13 +119,29 @@ namespace MultiBar.Liquids
             surfaceRenderer.receiveShadows = false;
 
             surfaceMaterial = CreateTransparentMaterial("LM_IncomingSurface_" + GetInstanceID());
-            if (surfaceMaterial != null) surfaceRenderer.sharedMaterial = surfaceMaterial;
+            if (surfaceMaterial != null)
+            {
+                cloudTexture = CreateCloudTexture();
+                if (surfaceMaterial.HasProperty("_BaseMap")) surfaceMaterial.SetTexture("_BaseMap", cloudTexture);
+                if (surfaceMaterial.HasProperty("_MainTex")) surfaceMaterial.SetTexture("_MainTex", cloudTexture);
+                if (surfaceMaterial.HasProperty("_Cull")) surfaceMaterial.SetFloat("_Cull", 0f);
+                surfaceRenderer.sharedMaterial = surfaceMaterial;
+            }
 
             int ringSegments = Mathf.Clamp(rippleSegments, 24, 64);
-            surfaceVertices = new Vector3[ringSegments + 1];
+            Vector3[] vertices = new Vector3[ringSegments + 1];
+            Vector2[] uvs = new Vector2[ringSegments + 1];
             int[] triangles = new int[ringSegments * 3];
+            vertices[0] = Vector3.zero;
+            uvs[0] = new Vector2(0.5f, 0.5f);
             for (int i = 0; i < ringSegments; i++)
             {
+                float angle = i / (float)ringSegments * Mathf.PI * 2f;
+                float cos = Mathf.Cos(angle);
+                float sin = Mathf.Sin(angle);
+                vertices[i + 1] = new Vector3(cos, 0f, sin);
+                uvs[i + 1] = new Vector2(0.5f + cos * 0.5f, 0.5f + sin * 0.5f);
+
                 int triangle = i * 3;
                 triangles[triangle] = 0;
                 triangles[triangle + 1] = (i + 1) % ringSegments + 1;
@@ -109,8 +149,8 @@ namespace MultiBar.Liquids
             }
 
             surfaceMesh = new Mesh { name = "LM_IncomingSurfaceMesh_" + GetInstanceID() };
-            surfaceMesh.MarkDynamic();
-            surfaceMesh.SetVertices(surfaceVertices);
+            surfaceMesh.SetVertices(vertices);
+            surfaceMesh.SetUVs(0, uvs);
             surfaceMesh.SetTriangles(triangles, 0);
             surfaceMesh.RecalculateNormals();
             surfaceMesh.RecalculateBounds();
@@ -151,9 +191,10 @@ namespace MultiBar.Liquids
             LiquidVolumeMesh mesh = owner.VolumeMesh;
             float strength = Mathf.Clamp01(owner.MixingStrength);
             bool visible = mesh != null && mesh.DisplayedFill01 > 0.001f && strength > 0.01f;
-            for (int i = 0; i < lines.Length; i++) lines[i].enabled = visible;
+
+            for (int i = 0; i < lines.Length; i++) lines[i].enabled = visible && showSwirls;
             for (int i = 0; i < ripples.Length; i++) ripples[i].enabled = visible;
-            if (surfaceRenderer != null) surfaceRenderer.enabled = visible;
+            if (surfaceRenderer != null) surfaceRenderer.enabled = visible && showCloud;
             if (!visible) return;
 
             Color incomingColor = owner.IncomingMixtureColor;
@@ -162,32 +203,30 @@ namespace MultiBar.Liquids
             SetMaterialColor(runtimeMaterial, tint);
 
             Vector3 center = mesh.GetSurfaceCenterWorld() + Vector3.up * 0.004f;
-            UpdateSurfaceLayer(center, mesh.SurfaceRadiusWorld, incomingColor, strength);
-            UpdateSwirls(center, mesh.SurfaceRadiusWorld, strength);
-            UpdateRipples(center, mesh.SurfaceRadiusWorld, tint);
+            float surfaceRadius = mesh.SurfaceRadiusWorld;
+
+            // Ripples start where the stream actually lands.
+            bool hasImpact = Time.time - impactTime < ImpactMemorySeconds;
+            Vector3 source = hasImpact ? impactPoint : center;
+            source = ClampToSurface(source, center, surfaceRadius * 0.9f);
+
+            if (showCloud) UpdateCloud(source, surfaceRadius, incomingColor, strength);
+            if (showSwirls) UpdateSwirls(center, surfaceRadius, strength);
+            UpdateRipples(source, center, surfaceRadius, tint);
         }
 
-        private void UpdateSurfaceLayer(Vector3 center, float surfaceRadius, Color incomingColor, float strength)
+        private void UpdateCloud(Vector3 source, float surfaceRadius, Color incomingColor, float strength)
         {
-            if (surfaceObject == null || surfaceMesh == null) return;
+            if (surfaceObject == null) return;
 
-            surfaceObject.transform.position = center + Vector3.up * 0.001f;
+            float radius = surfaceRadius * cloudRadiusFactor * Mathf.Lerp(0.7f, 1f, strength);
+            surfaceObject.transform.position = source + Vector3.up * 0.001f;
             surfaceObject.transform.rotation = Quaternion.identity;
-            float radius = surfaceRadius * 0.93f;
-            int ringSegments = surfaceVertices.Length - 1;
-            surfaceVertices[0] = Vector3.zero;
-            for (int i = 0; i < ringSegments; i++)
-            {
-                float angle = i / (float)ringSegments * Mathf.PI * 2f;
-                surfaceVertices[i + 1] = new Vector3(Mathf.Cos(angle) * radius, 0f, Mathf.Sin(angle) * radius);
-            }
-            surfaceMesh.SetVertices(surfaceVertices);
-            surfaceMesh.RecalculateNormals();
-            surfaceMesh.RecalculateBounds();
+            surfaceObject.transform.localScale = new Vector3(radius, 1f, radius);
 
-            Color surfaceColor = incomingColor;
-            surfaceColor.a = Mathf.Clamp01(strength * 2.2f) * 0.82f;
-            SetMaterialColor(surfaceMaterial, surfaceColor);
+            Color color = incomingColor;
+            color.a = Mathf.Clamp01(strength * 1.5f) * cloudOpacity;
+            SetMaterialColor(surfaceMaterial, color);
         }
 
         private void UpdateSwirls(Vector3 center, float surfaceRadius, float strength)
@@ -212,13 +251,15 @@ namespace MultiBar.Liquids
             }
         }
 
-        private void UpdateRipples(Vector3 center, float surfaceRadius, Color tint)
+        private void UpdateRipples(Vector3 source, Vector3 center, float surfaceRadius, Color tint)
         {
             int pointCount = Mathf.Clamp(rippleSegments, 24, 64) + 1;
+            float wallRadius = surfaceRadius * 0.96f;
+
             for (int rippleIndex = 0; rippleIndex < ripples.Length; rippleIndex++)
             {
                 float phase = Mathf.Repeat(animationTime / rippleDuration + rippleIndex / (float)RippleCount, 1f);
-                float radius = surfaceRadius * Mathf.Lerp(0.08f, 0.94f, phase);
+                float radius = surfaceRadius * Mathf.Lerp(0.05f, 0.9f, phase);
                 float fade = (1f - phase) * (1f - phase);
                 Color color = tint;
                 color.a = tint.a * fade * 0.7f;
@@ -230,8 +271,10 @@ namespace MultiBar.Liquids
                 for (int i = 0; i < pointCount; i++)
                 {
                     float angle = i / (float)(pointCount - 1) * Mathf.PI * 2f;
-                    ripple.SetPosition(i, center + Vector3.right * (Mathf.Cos(angle) * radius) +
-                        Vector3.forward * (Mathf.Sin(angle) * radius));
+                    Vector3 point = source + Vector3.right * (Mathf.Cos(angle) * radius) +
+                        Vector3.forward * (Mathf.Sin(angle) * radius);
+                    // Rings that reach the glass wall are squashed against it instead of leaving the liquid.
+                    ripple.SetPosition(i, ClampToSurface(point, center, wallRadius));
                 }
 
                 MaterialPropertyBlock properties = rippleProperties[rippleIndex];
@@ -240,6 +283,44 @@ namespace MultiBar.Liquids
                 properties.SetColor("_Color", color);
                 ripple.SetPropertyBlock(properties);
             }
+        }
+
+        private static Vector3 ClampToSurface(Vector3 point, Vector3 center, float maxRadius)
+        {
+            Vector3 offset = point - center;
+            offset.y = 0f;
+            float magnitude = offset.magnitude;
+            if (magnitude > maxRadius && magnitude > 0.00001f) offset *= maxRadius / magnitude;
+            return new Vector3(center.x + offset.x, center.y, center.z + offset.z);
+        }
+
+        private static Texture2D CreateCloudTexture()
+        {
+            const int size = 64;
+            Texture2D texture = new Texture2D(size, size, TextureFormat.RGBA32, true, true)
+            {
+                name = "LM_Cloud_Runtime_Tex",
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear
+            };
+
+            Color[] pixels = new Color[size * size];
+            float half = size * 0.5f;
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    float dx = (x + 0.5f - half) / half;
+                    float dy = (y + 0.5f - half) / half;
+                    float distance = Mathf.Sqrt(dx * dx + dy * dy);
+                    float alpha = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(1f - distance));
+                    pixels[y * size + x] = new Color(1f, 1f, 1f, alpha);
+                }
+            }
+
+            texture.SetPixels(pixels);
+            texture.Apply(true, true);
+            return texture;
         }
 
         private static void SetMaterialColor(Material material, Color color)
@@ -265,6 +346,7 @@ namespace MultiBar.Liquids
             DestroyRuntimeObject(surfaceObject);
             DestroyRuntimeObject(surfaceMesh);
             DestroyRuntimeObject(surfaceMaterial);
+            DestroyRuntimeObject(cloudTexture);
             DestroyRuntimeObject(runtimeMaterial);
         }
 
