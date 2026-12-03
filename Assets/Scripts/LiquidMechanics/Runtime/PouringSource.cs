@@ -1,14 +1,22 @@
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace MultiBar.Liquids
 {
     /// <summary>
     /// Emits ingredient payloads from a wet mouth and delivers them after flight.
     /// The stream follows gravity; the receiver does not gain volume instantly.
+    ///
+    /// Visuals: smooth parabolic jet that narrows while falling, soft edges with a highlight,
+    /// scrolling flow texture, animated "fall" at the start and "detach" at the end,
+    /// a splash at the impact point, and the stream ends exactly on the liquid surface
+    /// of the receiving vessel.
     /// </summary>
     [DisallowMultipleComponent]
     public class PouringSource : MonoBehaviour
     {
+        private const int MaxSegments = 48;
+
         [Header("Pouring")]
         [SerializeField] private LiquidContainer container;
         [SerializeField] private Transform pourPoint;
@@ -22,18 +30,60 @@ namespace MultiBar.Liquids
         [Header("Stream appearance")]
         [SerializeField] private LineRenderer stream;
         [SerializeField, Min(0.002f)] private float streamWidth = 0.022f;
-        [SerializeField, Range(4, 20)] private int streamSegments = 12;
-        [SerializeField, Min(0f)] private float streamWobble = 0.006f;
-        [SerializeField] private ParticleSystem droplets;
+        [Tooltip("More segments = smoother arc.")]
+        [SerializeField, Range(8, MaxSegments)] private int streamSegmentCount = 28;
+        [Tooltip("Amplitude of the soft sideways sway (meters). 0 = perfectly straight arc.")]
+        [SerializeField, Min(0f)] private float streamWobble = 0.003f;
+        [SerializeField, Range(0.2f, 1f)] private float streamOpacity = 0.92f;
+        [Tooltip("How fast the highlights run down the stream.")]
+        [SerializeField, Min(0f)] private float flowScrollSpeed = 2.5f;
+        [Tooltip("Texture repeats per meter of stream length.")]
+        [SerializeField, Min(0.5f)] private float textureTilesPerMeter = 4f;
+        [Tooltip("The stream visibly falls from the mouth at the start and detaches at the end.")]
+        [SerializeField] private bool animateFallAndDetach = true;
+        [Tooltip("End the stream on the liquid surface of the receiving vessel instead of its rim.")]
+        [SerializeField] private bool endOnLiquidSurface = true;
 
-        private readonly Vector3[] points = new Vector3[20];
+        [Header("Splash")]
+        [Tooltip("Optional. If empty, a splash particle system is created automatically on the first pour.")]
+        [SerializeField] private ParticleSystem droplets;
+        [SerializeField] private bool autoCreateSplash = true;
+
+        private readonly Vector3[] points = new Vector3[MaxSegments];
         private readonly RaycastHit[] rayHits = new RaycastHit[32];
         private readonly PouringFlightQueue flightQueue = new PouringFlightQueue();
+
         private float animationTime;
         private float batchTime;
         private float lastFlightTime = 0.08f;
         private bool pouring;
+
+        // Stream trajectory (cached so the stream can finish its flight after the pour stops).
+        private Vector3 pathStart;
+        private Vector3 pathVelocity;
+        private Vector3 pathSide = Vector3.right;
+        private float pathFlight = 0.1f;
+        private Color pathColor = Color.white;
+        private float headT;
+        private float tailT;
+        private float retractHead;
+        private bool streamActive;
+        private bool retracting;
+        private bool usingAttachedCurve;
+        private bool curveInitialized;
+
         private Material runtimeStreamMaterial;
+        private Texture2D streamTexture;
+        private AnimationCurve attachedWidth;
+        private AnimationCurve growingWidth;
+
+        private ParticleSystem splash;
+        private GameObject splashObject;
+        private Material splashMaterial;
+        private Texture2D splashTexture;
+
+        private LiquidContainer impactContainer;
+        private LiquidMixingVisual impactVisual;
 
         public float FlowRate => flowRate;
         public bool IsPouring => pouring;
@@ -46,91 +96,150 @@ namespace MultiBar.Liquids
         {
             if (container == null) container = GetComponent<LiquidContainer>();
             PrepareStreamRenderer();
+
             if (droplets != null)
                 droplets.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
         }
+
+        // ------------------------------------------------------------------ setup
 
         private void PrepareStreamRenderer()
         {
             if (stream == null) return;
 
+            attachedWidth = BuildCurve(
+                new Keyframe(0f, 0.50f), new Keyframe(0.08f, 1.00f),
+                new Keyframe(0.55f, 0.74f), new Keyframe(0.90f, 0.58f),
+                new Keyframe(1f, 0.95f));
+            growingWidth = BuildCurve(
+                new Keyframe(0f, 0.50f), new Keyframe(0.10f, 1.00f),
+                new Keyframe(0.60f, 0.76f), new Keyframe(0.90f, 0.55f),
+                new Keyframe(1f, 0.12f));
+
+            Gradient gradient = new Gradient();
+            gradient.SetKeys(
+                new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
+                new[]
+                {
+                    new GradientAlphaKey(0.60f, 0f), new GradientAlphaKey(1f, 0.12f),
+                    new GradientAlphaKey(1f, 0.90f), new GradientAlphaKey(0.92f, 1f)
+                });
+
             stream.useWorldSpace = true;
-            stream.positionCount = streamSegments;
-            stream.startWidth = streamWidth;
-            stream.endWidth = streamWidth * 0.65f;
-            stream.numCornerVertices = 4;
-            stream.numCapVertices = 4;
+            stream.positionCount = Mathf.Clamp(streamSegmentCount, 8, MaxSegments);
+            stream.widthMultiplier = streamWidth;
+            stream.widthCurve = attachedWidth;
+            usingAttachedCurve = true;
+            curveInitialized = true;
+            stream.colorGradient = gradient;
+            stream.numCornerVertices = 6;
+            stream.numCapVertices = 6;
             stream.alignment = LineAlignment.View;
-            stream.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            stream.textureMode = LineTextureMode.Tile;
+            stream.shadowCastingMode = ShadowCastingMode.Off;
             stream.receiveShadows = false;
 
-            Material sourceMaterial = stream.sharedMaterial;
-            if (sourceMaterial != null)
-                runtimeStreamMaterial = new Material(sourceMaterial);
-            else
-            {
-                Shader shader = Shader.Find("Universal Render Pipeline/Unlit");
-                if (shader == null) shader = Shader.Find("Sprites/Default");
-                if (shader != null) runtimeStreamMaterial = new Material(shader);
-            }
-
+            runtimeStreamMaterial = CreateStreamMaterial(stream.sharedMaterial);
             if (runtimeStreamMaterial != null)
             {
                 runtimeStreamMaterial.name = "LM_Stream_Runtime_" + GetInstanceID();
+                streamTexture = CreateStreamTexture();
+                SetMaterialTexture(runtimeStreamMaterial, streamTexture);
+                SetMaterialTextureScale(runtimeStreamMaterial, new Vector2(textureTilesPerMeter, 1f));
                 SetMaterialColor(runtimeStreamMaterial, Color.white);
                 stream.sharedMaterial = runtimeStreamMaterial;
             }
 
-            stream.startColor = Color.white;
-            stream.endColor = Color.white;
             stream.enabled = false;
         }
+
+        /// <summary>Created lazily on the first real pour, so idle vessels spawn nothing.</summary>
+        private void CreateSplash()
+        {
+            splashObject = new GameObject("LM_Splash_Runtime_" + GetInstanceID());
+            splashObject.transform.rotation = Quaternion.Euler(-90f, 0f, 0f); // cone emits upwards
+
+            splash = splashObject.AddComponent<ParticleSystem>();
+            splash.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+
+            ParticleSystem.MainModule main = splash.main;
+            main.loop = true;
+            main.playOnAwake = false;
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(0.25f, 0.5f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(0.25f, 0.65f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.006f, 0.014f);
+            main.gravityModifier = 1f;
+            main.maxParticles = 120;
+
+            ParticleSystem.EmissionModule emission = splash.emission;
+            emission.rateOverTime = 0f;
+
+            ParticleSystem.ShapeModule shape = splash.shape;
+            shape.shapeType = ParticleSystemShapeType.Cone;
+            shape.angle = 28f;
+            shape.radius = 0.008f;
+
+            ParticleSystem.ColorOverLifetimeModule colorOverLifetime = splash.colorOverLifetime;
+            colorOverLifetime.enabled = true;
+            Gradient fade = new Gradient();
+            fade.SetKeys(
+                new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
+                new[] { new GradientAlphaKey(0.9f, 0f), new GradientAlphaKey(0.7f, 0.5f), new GradientAlphaKey(0f, 1f) });
+            colorOverLifetime.color = fade;
+
+            ParticleSystem.SizeOverLifetimeModule sizeOverLifetime = splash.sizeOverLifetime;
+            sizeOverLifetime.enabled = true;
+            sizeOverLifetime.size = new ParticleSystem.MinMaxCurve(1f, BuildCurve(new Keyframe(0f, 1f), new Keyframe(1f, 0.3f)));
+
+            ParticleSystemRenderer particleRenderer = splashObject.GetComponent<ParticleSystemRenderer>();
+            particleRenderer.renderMode = ParticleSystemRenderMode.Billboard;
+            particleRenderer.shadowCastingMode = ShadowCastingMode.Off;
+            particleRenderer.receiveShadows = false;
+
+            splashMaterial = CreateParticleMaterial();
+            if (splashMaterial != null)
+            {
+                splashTexture = CreateSoftDotTexture();
+                SetMaterialTexture(splashMaterial, splashTexture);
+                particleRenderer.sharedMaterial = splashMaterial;
+            }
+
+            droplets = splash;
+        }
+
+        // ------------------------------------------------------------------ update
 
         private void Update()
         {
             float deltaTime = Mathf.Max(0f, Time.deltaTime);
             flightQueue.Advance(deltaTime);
-
-            if (container == null || pourPoint == null || container.CurrentVolume <= 0.001f)
-            {
-                StopPour();
-                return;
-            }
-
-            float tilt = Vector3.Angle(transform.up, Vector3.up);
-            if (tilt <= pourAngle)
-            {
-                StopPour();
-                return;
-            }
-
-            if (!container.TryGetWetOpening(pourPoint.position, out Vector3 origin))
-            {
-                StopPour();
-                return;
-            }
-
-            PouringTarget target = FindTarget(origin, Vector3.down, out Vector3 hitPoint);
-            if (target == null || target.Container == null || target.Container == container)
-            {
-                StopPour();
-                return;
-            }
-
-            float availableSpace = target.Container.RemainingSpace - flightQueue.PendingVolumeFor(target.Container);
-            if (availableSpace <= 0.001f)
-            {
-                StopPour();
-                return;
-            }
-
             animationTime += deltaTime;
+
+            if (!TryGetPourFrame(out Vector3 origin, out Vector3 hitPoint,
+                    out PouringTarget target, out float availableSpace))
+            {
+                StopPour();
+                UpdateRetract(deltaTime);
+                return;
+            }
+
             lastFlightTime = CalculateFlightTime(origin, hitPoint);
             Color sourceMixtureColor = container.MixtureColor;
-            UpdateStream(origin, hitPoint, sourceMixtureColor);
-            UpdateDropletColor(sourceMixtureColor);
+            pathColor = sourceMixtureColor;
 
-            if (!pouring && droplets != null) droplets.Play();
+            SolveTrajectory(origin, hitPoint, lastFlightTime);
+            ReportImpact(target.Container, hitPoint);
+            retracting = false;
+            tailT = 0f;
+            streamActive = true;
+            headT = animateFallAndDetach
+                ? Mathf.Clamp(headT + deltaTime / Mathf.Max(0.05f, pathFlight), 0.03f, 1f)
+                : 1f;
+
+            DrawStream(headT, 0f, sourceMixtureColor);
+            UpdateSplash(hitPoint, sourceMixtureColor, headT >= 0.999f);
+
             pouring = true;
             batchTime += deltaTime;
 
@@ -147,6 +256,33 @@ namespace MultiBar.Liquids
             }
 
             if (container.CurrentVolume <= 0.001f) StopPour();
+        }
+
+        private bool TryGetPourFrame(out Vector3 origin, out Vector3 hitPoint,
+            out PouringTarget target, out float availableSpace)
+        {
+            origin = default;
+            hitPoint = default;
+            target = null;
+            availableSpace = 0f;
+
+            if (container == null || pourPoint == null || container.CurrentVolume <= 0.001f) return false;
+
+            float tilt = Vector3.Angle(transform.up, Vector3.up);
+            if (tilt <= pourAngle) return false;
+
+            if (!container.TryGetWetOpening(pourPoint.position, out origin)) return false;
+
+            target = FindTarget(origin, Vector3.down, out hitPoint);
+            if (target == null || target.Container == null || target.Container == container) return false;
+
+            // The stream should end on the liquid, not on the glass rim above it.
+            if (endOnLiquidSurface &&
+                TryGetSurfaceHit(target.Container, origin, rayDistance, out Vector3 surfacePoint))
+                hitPoint = surfacePoint;
+
+            availableSpace = target.Container.RemainingSpace - flightQueue.PendingVolumeFor(target.Container);
+            return availableSpace > 0.001f;
         }
 
         private PouringTarget FindTarget(Vector3 origin, Vector3 direction, out Vector3 endPoint)
@@ -174,50 +310,254 @@ namespace MultiBar.Liquids
             return nearestHit.collider.GetComponentInParent<PouringTarget>();
         }
 
+        /// <summary>
+        /// Intersects the falling stream with the liquid surface plane of the receiver.
+        /// Returns false when the vessel is empty or the stream would hit the glass wall.
+        /// </summary>
+        private static bool TryGetSurfaceHit(LiquidContainer target, Vector3 origin, float maxDistance, out Vector3 point)
+        {
+            point = default;
+            LiquidVolumeMesh mesh = target.VolumeMesh;
+            if (mesh == null || mesh.DisplayedFill01 <= 0.001f) return false;
+
+            Vector3 center = mesh.GetSurfaceCenterWorld();
+            Vector3 normal = mesh.SurfaceNormalWorld;
+            float denominator = Vector3.Dot(normal, Vector3.down);
+            if (Mathf.Abs(denominator) < 0.0001f) return false;
+
+            float distance = Vector3.Dot(center - origin, normal) / denominator;
+            if (distance < 0.01f || distance > maxDistance) return false;
+
+            Vector3 hit = origin + Vector3.down * distance;
+            Vector3 offset = hit - center;
+            offset -= normal * Vector3.Dot(offset, normal);
+            if (offset.magnitude > mesh.SurfaceRadiusWorld) return false;
+
+            point = hit;
+            return true;
+        }
+
+        /// <summary>Tells the receiver where the stream lands, so ripples start there.</summary>
+        private void ReportImpact(LiquidContainer targetContainer, Vector3 point)
+        {
+            if (targetContainer != impactContainer || impactVisual == null)
+            {
+                impactContainer = targetContainer;
+                LiquidVolumeMesh mesh = targetContainer != null ? targetContainer.VolumeMesh : null;
+                impactVisual = mesh != null ? mesh.GetComponent<LiquidMixingVisual>() : null;
+            }
+
+            if (impactVisual != null) impactVisual.SetImpactPoint(point);
+        }
+
         private float CalculateFlightTime(Vector3 start, Vector3 end)
         {
             return Mathf.Clamp(Vector3.Distance(start, end) / Mathf.Max(0.1f, streamSpeed), 0.08f, 0.45f);
         }
 
-        private void UpdateStream(Vector3 start, Vector3 end, Color liquidColor)
+        // ------------------------------------------------------------------ stream
+
+        private void SolveTrajectory(Vector3 start, Vector3 end, float flightTime)
         {
-            if (stream == null) return;
-            stream.enabled = true;
-            stream.positionCount = streamSegments;
-            float widthScale = Mathf.Clamp(Mathf.Sqrt(flowRate / 25f), 0.45f, 1.5f);
-            stream.startWidth = streamWidth * widthScale;
-            stream.endWidth = streamWidth * 0.65f * widthScale;
-
-            Color tint = liquidColor;
-            tint.a = 0.96f;
-            SetMaterialColor(runtimeStreamMaterial, tint);
-            stream.startColor = Color.white;
-            stream.endColor = new Color(1f, 1f, 1f, 0.82f);
-
-            float flightTime = CalculateFlightTime(start, end);
             Vector3 gravity = Physics.gravity;
-            Vector3 velocity = (end - start - 0.5f * gravity * flightTime * flightTime) / flightTime;
-            Vector3 axis = end - start;
-            Vector3 side = Vector3.Cross(axis.normalized, Vector3.forward);
-            if (side.sqrMagnitude < 0.01f) side = Vector3.Cross(axis.normalized, Vector3.right);
-            side.Normalize();
+            pathStart = start;
+            pathFlight = flightTime;
+            pathVelocity = (end - start - 0.5f * gravity * flightTime * flightTime) / flightTime;
 
-            for (int i = 0; i < streamSegments; i++)
-            {
-                float t = i / (float)(streamSegments - 1);
-                float time = t * flightTime;
-                float envelope = Mathf.Sin(t * Mathf.PI);
-                float wobble = Mathf.Sin(animationTime * 13f + t * 11f) * streamWobble * envelope;
-                points[i] = start + velocity * time + 0.5f * gravity * time * time + side * wobble;
-            }
-            for (int i = 0; i < streamSegments; i++) stream.SetPosition(i, points[i]);
+            Vector3 axis = (end - start).normalized;
+            Vector3 side = Vector3.Cross(axis, Vector3.forward);
+            if (side.sqrMagnitude < 0.01f) side = Vector3.Cross(axis, Vector3.right);
+            pathSide = side.normalized;
         }
 
-        private void UpdateDropletColor(Color liquidColor)
+        /// <summary>Draws the part of the cached trajectory between tail and head (0..1).</summary>
+        private void DrawStream(float head, float tail, Color liquidColor)
         {
+            if (stream == null) return;
+
+            int count = Mathf.Clamp(streamSegmentCount, 8, MaxSegments);
+            stream.enabled = true;
+            if (stream.positionCount != count) stream.positionCount = count;
+            SetWidthCurve(head >= 0.999f);
+
+            float widthScale = Mathf.Clamp(Mathf.Sqrt(flowRate / 25f), 0.45f, 1.5f);
+            stream.widthMultiplier = streamWidth * widthScale;
+
+            Color tint = liquidColor;
+            tint.a = streamOpacity;
+            SetMaterialColor(runtimeStreamMaterial, tint);
+            SetMaterialTextureOffset(runtimeStreamMaterial, new Vector2(-animationTime * flowScrollSpeed, 0f));
+
+            Vector3 gravity = Physics.gravity;
+            for (int i = 0; i < count; i++)
+            {
+                float u = i / (float)(count - 1);
+                float t = Mathf.Lerp(tail, head, u);
+                float time = t * pathFlight;
+                float envelope = Mathf.Sin(t * Mathf.PI);
+                float sway = Mathf.Sin(animationTime * 7f + t * 6f) * streamWobble * envelope;
+                points[i] = pathStart + pathVelocity * time + 0.5f * gravity * time * time + pathSide * sway;
+            }
+
+            for (int i = 0; i < count; i++) stream.SetPosition(i, points[i]);
+        }
+
+        private void SetWidthCurve(bool attached)
+        {
+            if (curveInitialized && attached == usingAttachedCurve) return;
+            stream.widthCurve = attached ? attachedWidth : growingWidth;
+            usingAttachedCurve = attached;
+            curveInitialized = true;
+        }
+
+        private void UpdateRetract(float deltaTime)
+        {
+            if (!retracting || stream == null) return;
+
+            tailT += deltaTime / Mathf.Max(0.05f, pathFlight);
+            if (tailT >= retractHead - 0.02f)
+            {
+                ResetStream();
+                return;
+            }
+
+            DrawStream(retractHead, tailT, pathColor);
+        }
+
+        private void ResetStream()
+        {
+            streamActive = false;
+            retracting = false;
+            headT = 0f;
+            tailT = 0f;
+            if (stream != null) stream.enabled = false;
+            StopSplash();
+        }
+
+        // ------------------------------------------------------------------ splash
+
+        private void UpdateSplash(Vector3 hitPoint, Color liquidColor, bool streamReachedTarget)
+        {
+            if (droplets == null && autoCreateSplash && streamReachedTarget) CreateSplash();
             if (droplets == null) return;
+
             ParticleSystem.MainModule main = droplets.main;
-            main.startColor = new ParticleSystem.MinMaxGradient(liquidColor);
+            Color color = liquidColor;
+            color.a = 0.9f;
+            main.startColor = new ParticleSystem.MinMaxGradient(color);
+
+            if (!streamReachedTarget) return;
+
+            if (droplets == splash && splashObject != null)
+            {
+                splashObject.transform.position = hitPoint + Vector3.up * 0.005f;
+                float flowScale = Mathf.Clamp(flowRate / 25f, 0.3f, 2f);
+                ParticleSystem.EmissionModule emission = splash.emission;
+                emission.rateOverTime = 45f * flowScale;
+            }
+
+            if (!droplets.isEmitting) droplets.Play();
+        }
+
+        private void StopSplash()
+        {
+            if (droplets != null && droplets.isEmitting)
+                droplets.Stop(true, ParticleSystemStopBehavior.StopEmitting);
+        }
+
+        private void StopPour()
+        {
+            pouring = false;
+            batchTime = 0f;
+            StopSplash();
+
+            if (!streamActive) return;
+            streamActive = false;
+
+            if (animateFallAndDetach && stream != null && stream.enabled && headT > 0.1f)
+            {
+                retracting = true;
+                retractHead = headT;
+                tailT = 0f;
+            }
+            else
+            {
+                ResetStream();
+            }
+        }
+
+        private void OnDisable()
+        {
+            pouring = false;
+            batchTime = 0f;
+            ResetStream();
+            flightQueue.Flush();
+        }
+
+        private void OnDestroy()
+        {
+            flightQueue.Flush();
+            DestroyRuntime(runtimeStreamMaterial);
+            DestroyRuntime(streamTexture);
+            DestroyRuntime(splashMaterial);
+            DestroyRuntime(splashTexture);
+            if (splashObject != null) DestroyRuntime(splashObject);
+        }
+
+        // ------------------------------------------------------------------ helpers
+
+        private static void DestroyRuntime(Object target)
+        {
+            if (target == null) return;
+            if (Application.isPlaying) Destroy(target);
+            else DestroyImmediate(target);
+        }
+
+        private static AnimationCurve BuildCurve(params Keyframe[] keys)
+        {
+            AnimationCurve curve = new AnimationCurve(keys);
+            for (int i = 0; i < curve.length; i++) curve.SmoothTangents(i, 0f);
+            return curve;
+        }
+
+        private static Material CreateStreamMaterial(Material source)
+        {
+            // Reuse the assigned material when it is already a transparent one.
+            if (source != null && source.renderQueue >= 3000) return new Material(source);
+
+            Material material = CreateTransparentMaterial("Universal Render Pipeline/Unlit");
+            return material;
+        }
+
+        private static Material CreateParticleMaterial()
+        {
+            Material material = CreateTransparentMaterial("Universal Render Pipeline/Particles/Unlit");
+            if (material == null) material = CreateTransparentMaterial("Universal Render Pipeline/Unlit");
+            return material;
+        }
+
+        private static Material CreateTransparentMaterial(string preferredShader)
+        {
+            Shader shader = Shader.Find(preferredShader);
+            if (shader == null) shader = Shader.Find("Sprites/Default");
+            if (shader == null) return null;
+
+            Material material = new Material(shader);
+            if (material.HasProperty("_Surface"))
+            {
+                material.SetFloat("_Surface", 1f);
+                material.SetFloat("_Blend", 0f);
+                material.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+                material.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
+                if (material.HasProperty("_SrcBlendAlpha")) material.SetFloat("_SrcBlendAlpha", (float)BlendMode.One);
+                if (material.HasProperty("_DstBlendAlpha")) material.SetFloat("_DstBlendAlpha", (float)BlendMode.OneMinusSrcAlpha);
+                material.SetFloat("_ZWrite", 0f);
+                material.SetFloat("_Cull", 0f);
+                material.SetOverrideTag("RenderType", "Transparent");
+                material.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+                material.renderQueue = (int)RenderQueue.Transparent;
+            }
+            return material;
         }
 
         private static void SetMaterialColor(Material material, Color color)
@@ -227,27 +567,93 @@ namespace MultiBar.Liquids
             if (material.HasProperty("_Color")) material.SetColor("_Color", color);
         }
 
-        private void StopPour()
+        private static void SetMaterialTexture(Material material, Texture texture)
         {
-            pouring = false;
-            batchTime = 0f;
-            if (stream != null) stream.enabled = false;
-            if (droplets != null && droplets.isPlaying)
-                droplets.Stop(true, ParticleSystemStopBehavior.StopEmitting);
+            if (material == null) return;
+            if (material.HasProperty("_BaseMap")) material.SetTexture("_BaseMap", texture);
+            if (material.HasProperty("_MainTex")) material.SetTexture("_MainTex", texture);
         }
 
-        private void OnDisable()
+        private static void SetMaterialTextureScale(Material material, Vector2 scale)
         {
-            StopPour();
-            flightQueue.Flush();
+            if (material == null) return;
+            if (material.HasProperty("_BaseMap")) material.SetTextureScale("_BaseMap", scale);
+            if (material.HasProperty("_MainTex")) material.SetTextureScale("_MainTex", scale);
         }
 
-        private void OnDestroy()
+        private static void SetMaterialTextureOffset(Material material, Vector2 offset)
         {
-            flightQueue.Flush();
-            if (runtimeStreamMaterial == null) return;
-            if (Application.isPlaying) Destroy(runtimeStreamMaterial);
-            else DestroyImmediate(runtimeStreamMaterial);
+            if (material == null) return;
+            if (material.HasProperty("_BaseMap")) material.SetTextureOffset("_BaseMap", offset);
+            if (material.HasProperty("_MainTex")) material.SetTextureOffset("_MainTex", offset);
+        }
+
+        /// <summary>
+        /// U runs along the stream (tileable), V across it: soft transparent edges,
+        /// darker rim and a bright highlight stripe for a glossy liquid look.
+        /// </summary>
+        private static Texture2D CreateStreamTexture()
+        {
+            const int width = 32;
+            const int height = 64;
+            Texture2D texture = new Texture2D(width, height, TextureFormat.RGBA32, true, true)
+            {
+                name = "LM_Stream_Runtime_Tex",
+                wrapModeU = TextureWrapMode.Repeat,
+                wrapModeV = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear
+            };
+
+            Color[] pixels = new Color[width * height];
+            for (int y = 0; y < height; y++)
+            {
+                float v = (y + 0.5f) / height;
+                float edge = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(Mathf.Min(v, 1f - v) / 0.22f));
+                float highlight = Mathf.Exp(-Mathf.Pow((v - 0.33f) / 0.09f, 2f));
+
+                for (int x = 0; x < width; x++)
+                {
+                    float u = (x + 0.5f) / width;
+                    float streak = 0.5f + 0.5f * Mathf.Sin((u * 2f + v * 0.35f) * Mathf.PI * 2f);
+                    float brightness = Mathf.Lerp(0.72f, 0.88f, edge) + 0.12f * highlight;
+                    brightness = Mathf.Clamp01(brightness * (0.94f + 0.06f * streak));
+                    float alpha = edge * (0.90f + 0.10f * streak);
+                    pixels[y * width + x] = new Color(brightness, brightness, brightness, alpha);
+                }
+            }
+
+            texture.SetPixels(pixels);
+            texture.Apply(true, true);
+            return texture;
+        }
+
+        private static Texture2D CreateSoftDotTexture()
+        {
+            const int size = 32;
+            Texture2D texture = new Texture2D(size, size, TextureFormat.RGBA32, true, true)
+            {
+                name = "LM_Splash_Runtime_Tex",
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear
+            };
+
+            Color[] pixels = new Color[size * size];
+            float half = size * 0.5f;
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    float dx = (x + 0.5f - half) / half;
+                    float dy = (y + 0.5f - half) / half;
+                    float distance = Mathf.Sqrt(dx * dx + dy * dy);
+                    float alpha = Mathf.Pow(Mathf.Clamp01(1f - distance), 0.8f);
+                    pixels[y * size + x] = new Color(1f, 1f, 1f, alpha);
+                }
+            }
+
+            texture.SetPixels(pixels);
+            texture.Apply(true, true);
+            return texture;
         }
     }
 }
