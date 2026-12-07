@@ -7,10 +7,14 @@ namespace MultiBar.Liquids
     /// Emits ingredient payloads from a wet mouth and delivers them after flight.
     /// The stream follows gravity; the receiver does not gain volume instantly.
     ///
+    /// The vessel pours whenever its liquid reaches the lip, with or without a receiver below:
+    /// the stream ends on the first surface it meets (a receiving vessel's liquid, a table, the floor)
+    /// and liquid that has nowhere to go is spilled.
+    ///
     /// Visuals: smooth parabolic jet that narrows while falling, soft edges with a highlight,
     /// scrolling flow texture, animated "fall" at the start and "detach" at the end,
-    /// a splash at the impact point, and the stream ends exactly on the liquid surface
-    /// of the receiving vessel.
+    /// and a splash at the impact point. The stream starts on the real rim of the vessel,
+    /// slightly inside the liquid, so there is no visible gap between liquid and stream.
     /// </summary>
     [DisallowMultipleComponent]
     public class PouringSource : MonoBehaviour
@@ -26,6 +30,10 @@ namespace MultiBar.Liquids
         [SerializeField] private LayerMask targetLayers = ~0;
         [SerializeField, Min(0.02f)] private float batchInterval = 0.06f;
         [SerializeField, Min(0.1f)] private float streamSpeed = 2.5f;
+
+        [Header("Spilling")]
+        [Tooltip("Pour even when no vessel is below. The stream ends on the first surface it meets and the liquid is lost.")]
+        [SerializeField] private bool pourWithoutTarget = true;
 
         [Header("Stream appearance")]
         [SerializeField] private LineRenderer stream;
@@ -43,6 +51,8 @@ namespace MultiBar.Liquids
         [SerializeField] private bool animateFallAndDetach = true;
         [Tooltip("End the stream on the liquid surface of the receiving vessel instead of its rim.")]
         [SerializeField] private bool endOnLiquidSurface = true;
+        [Tooltip("How far (in stream widths) the stream starts inside the vessel, so it joins the liquid without a gap.")]
+        [SerializeField, Range(0f, 2f)] private float streamStartOverlap = 0.6f;
 
         [Header("Splash")]
         [Tooltip("Optional. If empty, a splash particle system is created automatically on the first pour.")]
@@ -64,6 +74,7 @@ namespace MultiBar.Liquids
         private Vector3 pathSide = Vector3.right;
         private float pathFlight = 0.1f;
         private Color pathColor = Color.white;
+        private float pathWidth;
         private float headT;
         private float tailT;
         private float retractHead;
@@ -224,12 +235,29 @@ namespace MultiBar.Liquids
                 return;
             }
 
-            lastFlightTime = CalculateFlightTime(origin, hitPoint);
+            // Start slightly inside the mouth and never wider than the mouth itself.
+            float widthScale = Mathf.Clamp(Mathf.Sqrt(flowRate / 25f), 0.45f, 1.5f);
+            float width = streamWidth * widthScale;
+            Vector3 start = origin;
+            LiquidVolumeMesh volumeMesh = container.VolumeMesh;
+            if (volumeMesh != null)
+            {
+                Vector3 inward = volumeMesh.RimCenterWorld - origin;
+                float inwardLength = inward.magnitude;
+                if (inwardLength > 0.0001f)
+                    start += inward / inwardLength * Mathf.Min(inwardLength, width * streamStartOverlap);
+
+                float mouthDiameter = volumeMesh.RimRadiusWorld * 2f;
+                if (mouthDiameter > 0.002f) width = Mathf.Min(width, mouthDiameter * 0.9f);
+            }
+            pathWidth = width;
+
+            lastFlightTime = CalculateFlightTime(start, hitPoint);
             Color sourceMixtureColor = container.MixtureColor;
             pathColor = sourceMixtureColor;
 
-            SolveTrajectory(origin, hitPoint, lastFlightTime);
-            ReportImpact(target.Container, hitPoint);
+            SolveTrajectory(start, hitPoint, lastFlightTime);
+            if (target != null) ReportImpact(target.Container, hitPoint);
             retracting = false;
             tailT = 0f;
             streamActive = true;
@@ -247,17 +275,29 @@ namespace MultiBar.Liquids
             {
                 float batchDuration = batchTime;
                 batchTime = 0f;
-                float amount = Mathf.Min(flowRate * batchDuration, container.CurrentVolume, availableSpace);
-                if (amount > 0.0001f)
+
+                float wanted = Mathf.Min(flowRate * batchDuration, container.CurrentVolume);
+                float deliver = target != null ? Mathf.Clamp(availableSpace, 0f, wanted) : 0f;
+                float spill = wanted - deliver;
+
+                if (deliver > 0.0001f)
                 {
-                    LiquidPayload payload = container.ExtractLiquid(amount);
+                    LiquidPayload payload = container.ExtractLiquid(deliver);
                     flightQueue.Enqueue(container, target.Container, payload, lastFlightTime);
                 }
+
+                // Nowhere to go (no vessel below, or the receiver is full): the liquid is spilled.
+                if (spill > 0.0001f && pourWithoutTarget) container.ExtractLiquid(spill);
             }
 
             if (container.CurrentVolume <= 0.001f) StopPour();
         }
 
+        /// <summary>
+        /// Decides whether liquid is leaving the mouth this frame, where the stream lands and which
+        /// vessel (if any) receives it. <paramref name="target"/> is null when the stream falls on
+        /// something that is not a vessel, or on nothing at all.
+        /// </summary>
         private bool TryGetPourFrame(out Vector3 origin, out Vector3 hitPoint,
             out PouringTarget target, out float availableSpace)
         {
@@ -273,22 +313,37 @@ namespace MultiBar.Liquids
 
             if (!container.TryGetWetOpening(pourPoint.position, out origin)) return false;
 
-            target = FindTarget(origin, Vector3.down, out hitPoint);
-            if (target == null || target.Container == null || target.Container == container) return false;
+            bool hitSomething = CastDown(origin, out hitPoint, out PouringTarget hitTarget);
 
-            // The stream should end on the liquid, not on the glass rim above it.
-            if (endOnLiquidSurface &&
-                TryGetSurfaceHit(target.Container, origin, rayDistance, out Vector3 surfacePoint))
-                hitPoint = surfacePoint;
+            if (hitTarget != null && hitTarget.Container != null && hitTarget.Container != container)
+            {
+                target = hitTarget;
 
-            availableSpace = target.Container.RemainingSpace - flightQueue.PendingVolumeFor(target.Container);
-            return availableSpace > 0.001f;
+                // The stream should end on the liquid, not on the glass rim above it.
+                if (endOnLiquidSurface &&
+                    TryGetSurfaceHit(target.Container, origin, rayDistance, out Vector3 surfacePoint))
+                    hitPoint = surfacePoint;
+
+                availableSpace = target.Container.RemainingSpace - flightQueue.PendingVolumeFor(target.Container);
+                if (availableSpace > 0.001f) return true;
+
+                // Receiver is full: keep pouring (overflow) only when spilling is allowed.
+                availableSpace = 0f;
+                return pourWithoutTarget;
+            }
+
+            // Nothing that can receive liquid below: pour onto whatever is there, or into the air.
+            if (!pourWithoutTarget) return false;
+            if (!hitSomething) hitPoint = origin + Vector3.down * rayDistance;
+            return true;
         }
 
-        private PouringTarget FindTarget(Vector3 origin, Vector3 direction, out Vector3 endPoint)
+        private bool CastDown(Vector3 origin, out Vector3 hitPoint, out PouringTarget target)
         {
-            endPoint = origin + direction * rayDistance;
-            int hitCount = Physics.RaycastNonAlloc(origin, direction, rayHits, rayDistance,
+            hitPoint = origin + Vector3.down * rayDistance;
+            target = null;
+
+            int hitCount = Physics.RaycastNonAlloc(origin, Vector3.down, rayHits, rayDistance,
                 targetLayers, QueryTriggerInteraction.Ignore);
 
             int nearestIndex = -1;
@@ -304,10 +359,11 @@ namespace MultiBar.Liquids
                 }
             }
 
-            if (nearestIndex < 0) return null;
+            if (nearestIndex < 0) return false;
             RaycastHit nearestHit = rayHits[nearestIndex];
-            endPoint = nearestHit.point;
-            return nearestHit.collider.GetComponentInParent<PouringTarget>();
+            hitPoint = nearestHit.point;
+            target = nearestHit.collider.GetComponentInParent<PouringTarget>();
+            return true;
         }
 
         /// <summary>
@@ -380,8 +436,7 @@ namespace MultiBar.Liquids
             if (stream.positionCount != count) stream.positionCount = count;
             SetWidthCurve(head >= 0.999f);
 
-            float widthScale = Mathf.Clamp(Mathf.Sqrt(flowRate / 25f), 0.45f, 1.5f);
-            stream.widthMultiplier = streamWidth * widthScale;
+            stream.widthMultiplier = pathWidth > 0f ? pathWidth : streamWidth;
 
             Color tint = liquidColor;
             tint.a = streamOpacity;
