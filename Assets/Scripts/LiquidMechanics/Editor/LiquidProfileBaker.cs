@@ -123,10 +123,12 @@ namespace MultiBar.Liquids.EditorTools
             int firstCavity = -1;
             int lastCavity = -1;
             float[] scanY = new float[scanCount];
+            float[] scanRadius = new float[scanCount];
             for (int i = 0; i < scanCount; i++)
             {
                 scanY[i] = Mathf.Lerp(bounds.min.y, bounds.max.y, (i + 0.5f) / scanCount);
                 if (Classify(triangles, bounds, scanY[i], hollow, buffer, hitEpsilon) != Kind.Cavity) continue;
+                scanRadius[i] = CoarseRadius(triangles, bounds, scanY[i], hollow, buffer, hitEpsilon);
                 if (firstCavity < 0) firstCavity = i;
                 lastCavity = i;
             }
@@ -137,8 +139,42 @@ namespace MultiBar.Liquids.EditorTools
                 return result;
             }
 
+            // A thin cavity below the real body (the hollow stem of a glass) is not a place for liquid:
+            // the cavity starts where the body begins (radius of at least a quarter of the widest part).
+            float widestScan = 0f;
+            for (int i = 0; i < scanCount; i++) widestScan = Mathf.Max(widestScan, scanRadius[i]);
+            bool trimmedBottom = false;
+            int bestStart = -1;
+            float bestWeight = 0f;
+            for (int i = firstCavity; i <= lastCavity; i++)
+            {
+                if (scanRadius[i] < widestScan * 0.25f) continue;
+                int segmentStart = i;
+                float weight = 0f;
+                while (i <= lastCavity && scanRadius[i] >= widestScan * 0.25f)
+                {
+                    weight += scanRadius[i] * scanRadius[i];
+                    i++;
+                }
+                if (weight > bestWeight)
+                {
+                    bestWeight = weight;
+                    bestStart = segmentStart;
+                }
+            }
+
+            // Everything below the main body (a hollow foot, a thin stem) is not a place for liquid.
+            // Parts above it (the neck of a bottle) are kept.
+            if (bestStart > firstCavity + 1)
+            {
+                int start = bestStart - 1;
+                report.AppendLine("Foot/stem below the main body ignored: cavity starts at y=" + scanY[start].ToString("F3") + " instead of y=" + scanY[firstCavity].ToString("F3"));
+                firstCavity = start;
+                trimmedBottom = true;
+            }
+
             float bottomY = scanY[firstCavity];
-            if (firstCavity > 0)
+            if (firstCavity > 0 && !trimmedBottom)
                 bottomY = Refine(triangles, bounds, hollow, buffer, hitEpsilon, scanY[firstCavity - 1], scanY[firstCavity]);
             float topY = scanY[lastCavity];
             if (lastCavity < scanCount - 1)
@@ -256,6 +292,15 @@ namespace MultiBar.Liquids.EditorTools
                 else outsideY = middle;
             }
             return insideY;
+        }
+
+        /// <summary>Rough cavity radius at height y from one ray through the middle (0 when there is no cavity).</summary>
+        private static float CoarseRadius(List<Tri> triangles, Bounds bounds, float y, bool hollow, List<float> buffer, float eps)
+        {
+            float reach = Mathf.Max(bounds.size.x, bounds.size.z) + 1f;
+            Vector3 center = new Vector3(bounds.center.x, y, bounds.center.z);
+            Kind kind = Line(triangles, center - Vector3.right * reach, Vector3.right, reach, hollow, buffer, eps, out float a, out float b);
+            return kind == Kind.Cavity ? (b - a) * 0.5f : 0f;
         }
 
         /// <summary>Quick check with two rays through the middle of the model.</summary>

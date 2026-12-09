@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -313,7 +314,20 @@ namespace MultiBar.Liquids
 
             if (!container.TryGetWetOpening(pourPoint.position, out origin)) return false;
 
-            bool hitSomething = CastDown(origin, out hitPoint, out PouringTarget hitTarget);
+            // A vessel whose opening is under the stream receives it, whatever the colliders say
+            // (a lip that is inside a collider cannot raycast it, and a capsule is not the shape of a glass).
+            bool hitSomething;
+            PouringTarget hitTarget;
+            if (TryFindOpeningTarget(origin, out hitTarget, out Vector3 openingLanding))
+            {
+                hitSomething = true;
+                hitPoint = openingLanding;
+            }
+            else
+            {
+                hitSomething = CastDown(origin, out hitPoint, out hitTarget);
+                hitTarget = null; // the outer wall of a vessel (or any other surface): the liquid is spilled there
+            }
 
             if (hitTarget != null && hitTarget.Container != null && hitTarget.Container != container)
             {
@@ -323,6 +337,8 @@ namespace MultiBar.Liquids
                 if (endOnLiquidSurface &&
                     TryGetSurfaceHit(target.Container, origin, rayDistance, out Vector3 surfacePoint))
                     hitPoint = surfacePoint;
+                else if (target.Container.VolumeMesh != null && target.Container.VolumeMesh.HasShape)
+                    hitPoint = target.Container.VolumeMesh.GetFloorPointWorld(hitPoint);
 
                 availableSpace = target.Container.RemainingSpace - flightQueue.PendingVolumeFor(target.Container);
                 if (availableSpace > 0.001f) return true;
@@ -364,6 +380,49 @@ namespace MultiBar.Liquids
             hitPoint = nearestHit.point;
             target = nearestHit.collider.GetComponentInParent<PouringTarget>();
             return true;
+        }
+
+        /// <summary>
+        /// Finds the vessel whose opening the stream falls into: the vertical line below the lip crosses the
+        /// plane of the opening inside its rim. Works also when the lip is already inside the vessel.
+        /// </summary>
+        private bool TryFindOpeningTarget(Vector3 origin, out PouringTarget best, out Vector3 landing)
+        {
+            best = null;
+            landing = default;
+            float bestDistance = float.MaxValue;
+
+            IReadOnlyList<PouringTarget> all = PouringTarget.Active;
+            for (int i = 0; i < all.Count; i++)
+            {
+                PouringTarget candidate = all[i];
+                if (candidate == null || candidate.Container == null || candidate.Container == container) continue;
+                LiquidVolumeMesh mesh = candidate.Container.VolumeMesh;
+                if (mesh == null || !mesh.HasShape) continue;
+
+                float radius = mesh.RimRadiusWorld;
+                if (radius < 0.001f) continue;
+
+                Vector3 axis = mesh.RimAxisWorld;
+                float facing = Vector3.Dot(Vector3.down, axis);
+                if (facing > -0.2f) continue; // the opening does not face upwards
+
+                Vector3 center = mesh.RimCenterWorld;
+                float distance = Vector3.Dot(center - origin, axis) / facing;
+                if (distance > rayDistance || distance < -mesh.CavityDepthWorld) continue;
+
+                Vector3 crossing = origin + Vector3.down * distance;
+                if ((crossing - center).magnitude > radius * 1.1f) continue;
+
+                if (distance < bestDistance)
+                {
+                    bestDistance = distance;
+                    best = candidate;
+                    landing = crossing;
+                }
+            }
+
+            return best != null;
         }
 
         /// <summary>

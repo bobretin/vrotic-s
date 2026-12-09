@@ -199,11 +199,14 @@ namespace MultiBar.Liquids.EditorTools
             }
 
             Material[] materials = renderer.sharedMaterials;
+            bool anyGlass = false;
+            foreach (Material candidate in materials) if (LiquidProfileBaker.IsGlassMaterial(candidate)) anyGlass = true;
             int changed = 0;
             for (int i = 0; i < materials.Length; i++)
             {
                 Material original = materials[i];
-                if (!LiquidProfileBaker.IsGlassMaterial(original)) continue;
+                if (original == null) continue;
+                if (anyGlass && !LiquidProfileBaker.IsGlassMaterial(original)) continue;
                 if (original.name.EndsWith("_GlassFX")) continue; // already converted
 
                 Color tint = original.HasProperty("_BaseColor") ? original.GetColor("_BaseColor") : Color.white;

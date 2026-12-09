@@ -112,6 +112,39 @@ namespace MultiBar.Liquids
         public float DisplayedFill01 => displayedFill01;
         public bool HasProfile => usingProfile;
 
+        /// <summary>True once the vessel shape (opening and floor) is known, also when the vessel is empty.</summary>
+        public bool HasShape => shapeValid;
+
+        /// <summary>Direction the opening of the vessel faces (the vessel axis), in world space.</summary>
+        public Vector3 RimAxisWorld => transform.TransformDirection(Vector3.up).normalized;
+
+        /// <summary>Height of the cavity in world units.</summary>
+        public float CavityDepthWorld => (top - bottom) * Mathf.Abs(transform.lossyScale.y);
+
+        /// <summary>
+        /// Where a stream that falls straight down through the opening at <paramref name="worldPoint"/> lands inside
+        /// an empty vessel: on its floor, or on the inner wall if the vessel narrows below that spot.
+        /// </summary>
+        public Vector3 GetFloorPointWorld(Vector3 worldPoint)
+        {
+            if (!shapeValid) return worldPoint;
+            Vector3 local = transform.InverseTransformPoint(worldPoint);
+            const int steps = 48;
+            float stepHeight = (top - bottom) / steps;
+            float landing = bottom;
+            for (int i = 0; i <= steps; i++)
+            {
+                float y = top - i * stepHeight;
+                ShapeRing ring = SampleShape(y);
+                float dx = (local.x - ring.cx) / ring.rx;
+                float dz = (local.z - ring.cz) / ring.rz;
+                if (dx * dx + dz * dz <= 1f) continue;
+                landing = Mathf.Min(top, y + stepHeight);
+                break;
+            }
+            return transform.TransformPoint(new Vector3(local.x, landing, local.z));
+        }
+
         private bool HasShapeSource => (profile != null && profile.IsValid) || body != null;
 
         public void Configure(Transform vesselBody, float radiusScale = 0.9f)
@@ -506,7 +539,9 @@ namespace MultiBar.Liquids
             dirty = false;
             if (meshFilter == null || meshRenderer == null || generatedMesh == null) return;
 
-            if (displayedFill01 <= 0.001f || !BuildShape())
+            // The shape (opening, floor) must be known even while the vessel is empty.
+            bool shapeBuilt = BuildShape();
+            if (displayedFill01 <= 0.001f || !shapeBuilt)
             {
                 generatedMesh.Clear();
                 meshRenderer.enabled = true;
