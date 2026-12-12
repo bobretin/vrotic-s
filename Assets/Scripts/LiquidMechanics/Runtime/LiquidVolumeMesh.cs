@@ -221,6 +221,43 @@ namespace MultiBar.Liquids
             return ContainsLocalPoint(wetPoint, false);
         }
 
+        /// <summary>
+        /// Width (world units) of the liquid sheet that runs over the lip: the part of the rim that is below
+        /// the liquid surface. 0 while the liquid does not reach the rim. It grows with the tilt of a wide
+        /// vessel and can never exceed the diameter of the opening.
+        /// </summary>
+        public float GetWetRimWidthWorld()
+        {
+            if (!shapeValid || displayedFill01 <= 0.001f) return 0f;
+
+            ShapeRing rim = shape[shape.Count - 1];
+            Vector3 normal = renderSurfaceNormal;
+            float hx = normal.x * rim.rx;
+            float hz = normal.z * rim.rz;
+            float h = Mathf.Sqrt(hx * hx + hz * hz);
+            float threshold = planeOffset - normal.y * top - normal.x * rim.cx - normal.z * rim.cz;
+
+            float widthLocal;
+            if (h < 0.000001f)
+            {
+                widthLocal = threshold >= 0f ? rim.rx + rim.rz : 0f;
+            }
+            else
+            {
+                // The rim point at angle t is wet while cos(t - phi) <= q (phi = direction of the tilt).
+                float q = threshold / h;
+                if (q <= -1f) return 0f;
+                float sinPhi = hz / h;
+                float cosPhi = hx / h;
+                float perpendicular = Mathf.Sqrt(rim.rx * rim.rx * sinPhi * sinPhi + rim.rz * rim.rz * cosPhi * cosPhi);
+                float factor = q >= 0f ? 1f : Mathf.Sqrt(1f - q * q);
+                widthLocal = 2f * perpendicular * factor;
+            }
+
+            Vector3 scale = transform.lossyScale;
+            return widthLocal * (Mathf.Abs(scale.x) + Mathf.Abs(scale.z)) * 0.5f;
+        }
+
         public bool IsOpeningWet(Vector3 worldOpening)
         {
             return TryGetWetOpening(worldOpening, out _);

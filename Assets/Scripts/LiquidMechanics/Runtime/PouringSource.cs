@@ -55,6 +55,20 @@ namespace MultiBar.Liquids
         [Tooltip("How far (in stream widths) the stream starts inside the vessel, so it joins the liquid without a gap.")]
         [SerializeField, Range(0f, 2f)] private float streamStartOverlap = 0.6f;
 
+        [Header("Wide mouths (flasks, shakers, glasses)")]
+        [Tooltip("Where the mouth is wide, the stream starts as wide as the sheet of liquid on the lip and narrows while falling. Grows with the tilt. Narrow bottle necks are not affected.")]
+        [SerializeField] private bool spreadOnWideMouth = true;
+        [Tooltip("Mouths narrower than this (meters) keep the normal thin stream. Real bottles are about 0.02, wide vessels 0.06 and more.")]
+        [SerializeField, Min(0.01f)] private float wideMouthMinDiameter = 0.04f;
+        [Tooltip("Share of the wet part of the rim that the stream covers at its start.")]
+        [SerializeField, Range(0.3f, 1f)] private float spreadFillFraction = 0.85f;
+        [Tooltip("Upper limit of the stream width at the mouth (meters).")]
+        [SerializeField, Min(0.01f)] private float maxSpreadWidth = 0.16f;
+        [Tooltip("Part of the flight over which the wide start narrows to the normal jet (0..1).")]
+        [SerializeField, Range(0.2f, 1f)] private float spreadFallLength = 0.65f;
+        [Tooltip("How fast the width follows the tilt. Higher = quicker, lower = smoother.")]
+        [SerializeField, Min(1f)] private float spreadResponse = 8f;
+
         [Header("Splash")]
         [Tooltip("Optional. If empty, a splash particle system is created automatically on the first pour.")]
         [SerializeField] private ParticleSystem droplets;
@@ -88,6 +102,11 @@ namespace MultiBar.Liquids
         private Texture2D streamTexture;
         private AnimationCurve attachedWidth;
         private AnimationCurve growingWidth;
+        private AnimationCurve spreadWidth;
+        private bool usingSpreadCurve;
+        private float currentSpreadWidth;
+        private float pathStartWidth;
+        private const int SpreadKeyCount = 12;
 
         private ParticleSystem splash;
         private GameObject splashObject;
@@ -127,6 +146,10 @@ namespace MultiBar.Liquids
                 new Keyframe(0f, 0.50f), new Keyframe(0.10f, 1.00f),
                 new Keyframe(0.60f, 0.76f), new Keyframe(0.90f, 0.55f),
                 new Keyframe(1f, 0.12f));
+
+            spreadWidth = new AnimationCurve();
+            for (int i = 0; i < SpreadKeyCount; i++)
+                spreadWidth.AddKey(new Keyframe(i / (float)(SpreadKeyCount - 1), 1f));
 
             Gradient gradient = new Gradient();
             gradient.SetKeys(
@@ -252,6 +275,7 @@ namespace MultiBar.Liquids
                 if (mouthDiameter > 0.002f) width = Mathf.Min(width, mouthDiameter * 0.9f);
             }
             pathWidth = width;
+            pathStartWidth = ComputeSpreadStartWidth(width, volumeMesh, deltaTime);
 
             lastFlightTime = CalculateFlightTime(start, hitPoint);
             Color sourceMixtureColor = container.MixtureColor;
@@ -493,9 +517,12 @@ namespace MultiBar.Liquids
             int count = Mathf.Clamp(streamSegmentCount, 8, MaxSegments);
             stream.enabled = true;
             if (stream.positionCount != count) stream.positionCount = count;
-            SetWidthCurve(head >= 0.999f);
+            bool attached = head >= 0.999f;
+            bool spread = spreadOnWideMouth && spreadWidth != null && pathStartWidth > pathWidth * 1.05f;
+            if (spread) ApplySpreadCurve(head, tail, attached);
+            else SetWidthCurve(attached);
 
-            stream.widthMultiplier = pathWidth > 0f ? pathWidth : streamWidth;
+            stream.widthMultiplier = spread ? pathStartWidth : (pathWidth > 0f ? pathWidth : streamWidth);
 
             Color tint = liquidColor;
             tint.a = streamOpacity;
@@ -516,10 +543,64 @@ namespace MultiBar.Liquids
             for (int i = 0; i < count; i++) stream.SetPosition(i, points[i]);
         }
 
+        /// <summary>
+        /// Width of the stream where it leaves the vessel. For a wide mouth it follows the sheet of liquid that
+        /// runs over the lip (it grows with the tilt); for a narrow neck it stays the normal stream width.
+        /// </summary>
+        private float ComputeSpreadStartWidth(float bodyWidth, LiquidVolumeMesh mesh, float deltaTime)
+        {
+            float target = bodyWidth;
+            if (spreadOnWideMouth && mesh != null)
+            {
+                float mouthDiameter = mesh.RimRadiusWorld * 2f;
+                float wide = Mathf.Clamp01((mouthDiameter - wideMouthMinDiameter) / Mathf.Max(0.005f, wideMouthMinDiameter * 0.5f));
+                wide = wide * wide * (3f - 2f * wide);
+                if (wide > 0f)
+                {
+                    float wanted = Mathf.Min(mesh.GetWetRimWidthWorld() * spreadFillFraction, maxSpreadWidth, mouthDiameter * 0.95f);
+                    target = Mathf.Lerp(bodyWidth, Mathf.Max(bodyWidth, wanted), wide);
+                }
+            }
+
+            if (currentSpreadWidth < bodyWidth) currentSpreadWidth = bodyWidth;
+            float blend = 1f - Mathf.Exp(-spreadResponse * Mathf.Max(0f, deltaTime));
+            currentSpreadWidth = Mathf.Lerp(currentSpreadWidth, target, blend);
+            return currentSpreadWidth;
+        }
+
+        /// <summary>
+        /// Width profile of the stream: wide at the lip, narrowing to the normal jet over the first part of the
+        /// flight. The line width multiplier is the start width, the curve holds the relative width.
+        /// </summary>
+        private void ApplySpreadCurve(float head, float tail, bool attached)
+        {
+            float peak = Mathf.Max(0.0001f, pathStartWidth);
+            const float holdWide = 0.05f;
+            float fall = Mathf.Max(holdWide + 0.05f, spreadFallLength);
+
+            for (int i = 0; i < SpreadKeyCount; i++)
+            {
+                float u = i / (float)(SpreadKeyCount - 1);
+                float t = Mathf.Lerp(tail, head, u);
+
+                float normal = (attached ? attachedWidth : growingWidth).Evaluate(u) * pathWidth;
+                float profile = 1f - Mathf.SmoothStep(0f, 1f, (t - holdWide) / (fall - holdWide));
+                float tip = attached ? 1f : Mathf.Lerp(0.12f, 1f, Mathf.Clamp01((1f - u) / 0.3f));
+                float absolute = Mathf.Max(normal, pathStartWidth * profile * tip);
+
+                spreadWidth.MoveKey(i, new Keyframe(u, Mathf.Clamp(absolute / peak, 0.02f, 1f)));
+            }
+            for (int i = 0; i < SpreadKeyCount; i++) spreadWidth.SmoothTangents(i, 0f);
+
+            stream.widthCurve = spreadWidth;
+            usingSpreadCurve = true;
+        }
+
         private void SetWidthCurve(bool attached)
         {
-            if (curveInitialized && attached == usingAttachedCurve) return;
+            if (curveInitialized && attached == usingAttachedCurve && !usingSpreadCurve) return;
             stream.widthCurve = attached ? attachedWidth : growingWidth;
+            usingSpreadCurve = false;
             usingAttachedCurve = attached;
             curveInitialized = true;
         }
@@ -545,6 +626,8 @@ namespace MultiBar.Liquids
             headT = 0f;
             tailT = 0f;
             if (stream != null) stream.enabled = false;
+            currentSpreadWidth = 0f;
+            pathStartWidth = 0f;
             StopSplash();
         }
 
