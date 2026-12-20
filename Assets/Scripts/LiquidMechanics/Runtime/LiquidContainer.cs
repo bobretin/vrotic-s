@@ -53,6 +53,9 @@ namespace MultiBar.Liquids
         public float MixingStrength => mixingStrength;
         public LiquidVolumeMesh VolumeMesh => liquidVolumeMesh;
 
+        /// <summary>Raised whenever liquid is added or removed (also once at start). Hints and UI listen to this instead of polling.</summary>
+        public event System.Action<LiquidContainer> ContentsChanged;
+
         #if UNITY_EDITOR
         private void OnValidate()
         {
@@ -287,6 +290,7 @@ namespace MultiBar.Liquids
 
         private void RefreshVisuals()
         {
+            ContentsChanged?.Invoke(this);
             if (liquidVisual != null)
             {
                 float fill = Fill01;
