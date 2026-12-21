@@ -309,8 +309,9 @@ namespace MultiBar.Liquids
             if (meshRenderer != null)
             {
                 MaterialPropertyBlock block = new MaterialPropertyBlock();
-                block.SetColor("_BaseColor", editorPreviewColor);
-                block.SetColor("_Color", editorPreviewColor);
+                Color previewColor = ResolveEditorPreviewColor();
+                block.SetColor("_BaseColor", previewColor);
+                block.SetColor("_Color", previewColor);
                 meshRenderer.SetPropertyBlock(block);
             }
         }
@@ -326,6 +327,30 @@ namespace MultiBar.Liquids
             float dz = (point.z - ring.cz) / (ring.rz + PlaneEpsilon);
             if (dx * dx + dz * dz > 1f) return false;
             return Vector3.Dot(renderSurfaceNormal, point) <= planeOffset + PlaneEpsilon;
+        }
+
+        /// <summary>
+        /// Colour of the liquid while the game is not running: always the colour of the container's ingredient,
+        /// so the editor never shows another drink than Play Mode. The own colour field is only a fallback for
+        /// a liquid mesh that does not sit on a container.
+        /// </summary>
+        private Color ResolveEditorPreviewColor()
+        {
+            LiquidContainer container = GetComponentInParent<LiquidContainer>();
+            return container != null ? container.IngredientColor : editorPreviewColor;
+        }
+
+        /// <summary>Re-applies the editor preview colour, e.g. after the ingredient was changed in the inspector.</summary>
+        public void RefreshEditorColor()
+        {
+            if (Application.isPlaying || editorPreviewFill <= 0f || !HasShapeSource) return;
+            EnsureComponents();
+            if (meshRenderer == null) return;
+            Color color = ResolveEditorPreviewColor();
+            MaterialPropertyBlock block = new MaterialPropertyBlock();
+            block.SetColor("_BaseColor", color);
+            block.SetColor("_Color", color);
+            meshRenderer.SetPropertyBlock(block);
         }
 
         private void OnEnable()

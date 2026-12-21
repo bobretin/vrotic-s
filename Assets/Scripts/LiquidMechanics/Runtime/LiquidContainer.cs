@@ -65,6 +65,8 @@ namespace MultiBar.Liquids
             mixtureColor = ingredientColor;
             visualMixtureColor = ingredientColor;
             ApplyVisualColor();
+            LiquidVolumeMesh previewMesh = liquidVolumeMesh != null ? liquidVolumeMesh : liquidVisual.GetComponent<LiquidVolumeMesh>();
+            if (previewMesh != null) previewMesh.RefreshEditorColor();
         }
         #endif
 
