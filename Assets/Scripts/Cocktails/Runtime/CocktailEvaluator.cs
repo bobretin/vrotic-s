@@ -64,11 +64,19 @@ namespace MultiBar.Cocktails
         private const float UnmixedFloor = 0.5f;        // mix multiplier of a drink that was not shaken at all
         private const float MissingExtraFloor = 0.75f;  // multiplier per completely missing extra
 
-        /// <param name="mixedness">0 = not shaken, 1 = fully mixed. Ignored when the recipe needs no shaking.</param>
+        /// <summary>Evaluates the drink in a glass; how well it was shaken is read from the glass itself.</summary>
         /// <param name="extras">Pieces in the glass by ingredient id (ice, garnish). Pass null when pieces are not
         /// tracked yet: the recipe's extras are then ignored instead of counted as missing.</param>
         public static CocktailResult Evaluate(CocktailRecipe recipe, LiquidContainer glass,
-            float mixedness = 1f, IReadOnlyDictionary<string, int> extras = null)
+            IReadOnlyDictionary<string, int> extras = null)
+        {
+            if (recipe == null || glass == null) return default;
+            return Evaluate(recipe, glass.Ingredients, glass.CurrentVolume, glass.Fill01, glass.Mixedness, extras);
+        }
+
+        /// <param name="mixedness">0 = not shaken, 1 = fully mixed. Ignored when the recipe needs no shaking.</param>
+        public static CocktailResult Evaluate(CocktailRecipe recipe, LiquidContainer glass,
+            float mixedness, IReadOnlyDictionary<string, int> extras = null)
         {
             if (recipe == null || glass == null) return default;
             return Evaluate(recipe, glass.Ingredients, glass.CurrentVolume, glass.Fill01, mixedness, extras);
