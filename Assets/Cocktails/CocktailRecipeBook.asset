@@ -1,0 +1,18 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 5f68862060583bf489f474be8b74ea3a, type: 3}
+  m_Name: CocktailRecipeBook
+  m_EditorClassIdentifier: Assembly-CSharp::MultiBar.Cocktails.CocktailRecipeBook
+  recipes:
+  - {fileID: 11400000, guid: 636657d0b1af7744abf838a9a5cfe473, type: 2}
+  - {fileID: 11400000, guid: c1176f514a5943e4193f376c35668428, type: 2}
+  - {fileID: 11400000, guid: af28e0893db5e78458a447a0952f37a5, type: 2}

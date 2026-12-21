@@ -14,11 +14,18 @@ namespace MultiBar.Liquids
 
         public float Volume { get; }
 
-        internal LiquidPayload(string[] ids, float[] amounts, Color[] colors)
+        /// <summary>
+        /// How thoroughly this liquid was mixed (shaken) in the vessel it came from, 0..1.
+        /// A single pure ingredient counts as 0: it is not blended with anything yet.
+        /// </summary>
+        public float Mixedness { get; }
+
+        internal LiquidPayload(string[] ids, float[] amounts, Color[] colors, float mixedness = 0f)
         {
             this.ids = ids;
             this.amounts = amounts;
             this.colors = colors;
+            Mixedness = Mathf.Clamp01(mixedness);
             float volume = 0f;
             for (int i = 0; i < amounts.Length; i++) volume += Mathf.Max(0f, amounts[i]);
             Volume = volume;
@@ -54,17 +61,22 @@ namespace MultiBar.Liquids
             Color[] remainingColors = new Color[ids.Length];
             int remainingCount = 0;
 
+            // The target needs to know the state before the delivery to work out how well the new liquid blends in.
+            LiquidContainer.MixSnapshot snapshot = target.BeginMixedDelivery(ids, amounts);
+
             for (int i = 0; i < ids.Length; i++)
             {
                 float accepted = amounts[i] * acceptedRatio;
                 float remaining = amounts[i] - accepted;
-                if (accepted > 0f) target.AddColoredLiquid(ids[i], accepted, colors[i]);
+                if (accepted > 0f) target.AddIngredientFromPayload(ids[i], accepted, colors[i]);
                 if (remaining <= 0.0001f) continue;
                 remainingIds[remainingCount] = ids[i];
                 remainingAmounts[remainingCount] = remaining;
                 remainingColors[remainingCount] = colors[i];
                 remainingCount++;
             }
+
+            target.EndMixedDelivery(snapshot, acceptedVolume, Mixedness);
 
             if (remainingCount == 0) return Empty;
             if (remainingCount != ids.Length)
@@ -73,7 +85,7 @@ namespace MultiBar.Liquids
                 System.Array.Resize(ref remainingAmounts, remainingCount);
                 System.Array.Resize(ref remainingColors, remainingCount);
             }
-            return new LiquidPayload(remainingIds, remainingAmounts, remainingColors);
+            return new LiquidPayload(remainingIds, remainingAmounts, remainingColors, Mixedness);
         }
     }
 }

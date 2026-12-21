@@ -331,7 +331,7 @@ namespace MultiBar.Liquids
             target = null;
             availableSpace = 0f;
 
-            if (container == null || pourPoint == null || container.CurrentVolume <= 0.001f) return false;
+            if (container == null || pourPoint == null || container.CurrentVolume <= 0.001f || !container.IsOpen) return false;
 
             float tilt = Vector3.Angle(transform.up, Vector3.up);
             if (tilt <= pourAngle) return false;
@@ -420,7 +420,7 @@ namespace MultiBar.Liquids
             for (int i = 0; i < all.Count; i++)
             {
                 PouringTarget candidate = all[i];
-                if (candidate == null || candidate.Container == null || candidate.Container == container) continue;
+                if (candidate == null || candidate.Container == null || candidate.Container == container || !candidate.Container.IsOpen) continue;
                 LiquidVolumeMesh mesh = candidate.Container.VolumeMesh;
                 if (mesh == null || !mesh.HasShape) continue;
 
