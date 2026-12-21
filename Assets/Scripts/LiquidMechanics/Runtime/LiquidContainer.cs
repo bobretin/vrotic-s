@@ -26,6 +26,8 @@ namespace MultiBar.Liquids
         [Tooltip("How quickly the visible liquid colour blends into the new mixture colour.")]
         [SerializeField, Min(0.1f)] private float colourBlendSpeed = 5f;
         [SerializeField, Min(0.1f)] private float mixingDuration = 1.8f;
+        [Tooltip("Several ingredients that are not mixed yet: how strongly the colour of the last poured ingredient (the top layer) shows. 0 = plain average, 1 = only the top layer.")]
+        [SerializeField, Range(0f, 1f)] private float unmixedTopBias = 0.75f;
 
         private readonly Dictionary<string, float> ingredients = new Dictionary<string, float>();
         private readonly Dictionary<string, Color> ingredientColors = new Dictionary<string, Color>();
@@ -40,7 +42,11 @@ namespace MultiBar.Liquids
         private MaterialPropertyBlock propertyBlock;
         private bool initialized;
         private float mixProgress;
+        private const float DustVolume = 0.5f; // ml
         private bool open = true;
+        private string lastAddedId;
+        private bool hasMixedColorOverride;
+        private Color mixedColorOverride;
 
         public float Capacity => capacity;
         public float CurrentVolume => currentVolume;
@@ -73,6 +79,20 @@ namespace MultiBar.Liquids
         public event System.Action<LiquidContainer> MixednessChanged;
         public event System.Action<LiquidContainer> OpenChanged;
 
+        // ---- registry of all vessels in the scene (same idea as PouringTarget.Active) ----
+        private static readonly List<LiquidContainer> registry = new List<LiquidContainer>();
+        public static IReadOnlyList<LiquidContainer> All => registry;
+        public static event System.Action<LiquidContainer> Registered;
+        public static event System.Action<LiquidContainer> Unregistered;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStatics()
+        {
+            registry.Clear();
+            Registered = null;
+            Unregistered = null;
+        }
+
         #if UNITY_EDITOR
         private void OnValidate()
         {
@@ -95,11 +115,21 @@ namespace MultiBar.Liquids
 
         private void OnEnable()
         {
+            if (Application.isPlaying && !registry.Contains(this))
+            {
+                registry.Add(this);
+                Registered?.Invoke(this);
+            }
             if (!initialized && Application.isPlaying)
             {
                 CacheVisualGeometry();
                 InitializeContents();
             }
+        }
+
+        private void OnDisable()
+        {
+            if (registry.Remove(this)) Unregistered?.Invoke(this);
         }
 
         private void Update()
@@ -185,6 +215,7 @@ namespace MultiBar.Liquids
             if (!ingredients.ContainsKey(id)) ingredients[id] = 0f;
             ingredients[id] += accepted;
             ingredientColors[id] = color;
+            lastAddedId = id;
             currentVolume = Mathf.Min(capacity, currentVolume + accepted);
             if (previousVolume > 0.0001f)
             {
@@ -251,6 +282,12 @@ namespace MultiBar.Liquids
             }
 
             currentVolume = Mathf.Max(0f, currentVolume - removed);
+            if (currentVolume < DustVolume)
+            {
+                // A drop that is left over is not worth keeping: the vessel counts as empty (and has no mixing state).
+                currentVolume = 0f;
+                ingredients.Clear();
+            }
             if (currentVolume <= 0.0001f || ingredients.Count < 2) mixProgress = 0f;
             RecalculateColor();
             RefreshVisuals();
@@ -311,6 +348,7 @@ namespace MultiBar.Liquids
             if (ingredients.Count < 2 || amount <= 0f) return;
             float before = mixProgress;
             mixProgress = Mathf.Clamp01(mixProgress + amount);
+            RecalculateColor();
             if (!Mathf.Approximately(before, mixProgress)) MixednessChanged?.Invoke(this);
         }
 
@@ -357,6 +395,12 @@ namespace MultiBar.Liquids
         /// Liquid that is already mixed only counts as mixed to the degree it resembles what it joins.
         /// </summary>
         private void ApplyMixOnAdd(float volumeBefore, int countBefore, float added, float addedMixedness, float similarity)
+        {
+            ApplyMixOnAddCore(volumeBefore, countBefore, added, addedMixedness, similarity);
+            RecalculateColor();
+        }
+
+        private void ApplyMixOnAddCore(float volumeBefore, int countBefore, float added, float addedMixedness, float similarity)
         {
             float before = mixProgress;
             if (ingredients.Count <= 1)
@@ -407,6 +451,23 @@ namespace MultiBar.Liquids
                 return;
             }
 
+            Color average = ComputeAverageColor();
+            if (ingredients.Count < 2)
+            {
+                mixtureColor = average;
+                return;
+            }
+
+            // Several ingredients: fresh from the pour the top layer shows, shaking blends it into the finished drink.
+            Color mixedLook = hasMixedColorOverride ? mixedColorOverride : average;
+            float blend = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(mixProgress));
+            mixtureColor = Color.Lerp(ComputeUnmixedColor(average), mixedLook, blend);
+            mixtureColor.a = 1f;
+        }
+
+        /// <summary>Volume-weighted average of the ingredients (computed in linear space).</summary>
+        private Color ComputeAverageColor()
+        {
             Color linearSum = Color.black;
             foreach (KeyValuePair<string, float> item in ingredients)
             {
@@ -416,8 +477,49 @@ namespace MultiBar.Liquids
             }
 
             Color mixedLinear = linearSum / Mathf.Max(0.0001f, currentVolume);
-            mixtureColor = mixedLinear.gamma;
-            mixtureColor.a = 1f;
+            Color result = mixedLinear.gamma;
+            result.a = 1f;
+            return result;
+        }
+
+        /// <summary>Look of a vessel with several ingredients that were not mixed: the top layer (last poured) dominates.</summary>
+        private Color ComputeUnmixedColor(Color average)
+        {
+            Color top = average;
+            if (lastAddedId != null && ingredients.ContainsKey(lastAddedId) && ingredientColors.TryGetValue(lastAddedId, out Color last))
+            {
+                top = last;
+            }
+            else
+            {
+                float biggest = -1f;
+                foreach (KeyValuePair<string, float> item in ingredients)
+                {
+                    if (item.Value <= biggest) continue;
+                    biggest = item.Value;
+                    if (ingredientColors.TryGetValue(item.Key, out Color stored)) top = stored;
+                }
+            }
+
+            top.a = 1f;
+            return Color.Lerp(average, top, unmixedTopBias);
+        }
+
+        /// <summary>The finished (shaken) drink uses this colour instead of the plain average, e.g. the colour of its recipe.</summary>
+        public void SetMixedColorOverride(Color color)
+        {
+            color.a = 1f;
+            if (hasMixedColorOverride && mixedColorOverride == color) return;
+            hasMixedColorOverride = true;
+            mixedColorOverride = color;
+            RecalculateColor();
+        }
+
+        public void ClearMixedColorOverride()
+        {
+            if (!hasMixedColorOverride) return;
+            hasMixedColorOverride = false;
+            RecalculateColor();
         }
 
         private void RefreshVisuals()

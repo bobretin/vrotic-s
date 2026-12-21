@@ -82,13 +82,19 @@ namespace MultiBar.Cocktails
             return Evaluate(recipe, glass.Ingredients, glass.CurrentVolume, glass.Fill01, mixedness, extras);
         }
 
-        public static CocktailResult Evaluate(CocktailRecipe recipe, IReadOnlyDictionary<string, float> contents,
-            float totalVolume, float fill01, float mixedness = 1f, IReadOnlyDictionary<string, int> extras = null)
+        /// <summary>
+        /// How closely the proportions of a drink match a recipe, 0..1 (1 = exact, within the recipe's tolerance).
+        /// Looks at the liquids only: not at the fill level, shaking or ice. Used to recognise which cocktail a drink is.
+        /// </summary>
+        public static float CompositionMatch(CocktailRecipe recipe, IReadOnlyDictionary<string, float> contents, float totalVolume)
         {
-            if (recipe == null || contents == null || totalVolume <= MinVolume || recipe.TotalParts <= 0f)
-                return new CocktailResult(0f, 0, 0f, 0f, 0f, 1f, 0f, Mathf.Clamp01(fill01), true);
+            if (recipe == null || contents == null || totalVolume <= MinVolume || recipe.TotalParts <= 0f) return 0f;
+            return ComputeComposition(recipe, contents, totalVolume, out _);
+        }
 
-            // 1. Proportions of the liquids.
+        private static float ComputeComposition(CocktailRecipe recipe, IReadOnlyDictionary<string, float> contents,
+            float totalVolume, out float foreignShare)
+        {
             float excess = 0f;
             float recipeShare = 0f;
             for (int i = 0; i < recipe.LiquidCount; i++)
@@ -103,9 +109,19 @@ namespace MultiBar.Cocktails
                 excess += Mathf.Max(0f, Mathf.Abs(actual - target) - recipe.Tolerance);
             }
 
-            float foreign = Mathf.Clamp01(1f - recipeShare);
-            excess += ForeignWeight * Mathf.Max(0f, foreign - ForeignAllowance);
-            float composition = Mathf.Clamp01(1f - excess * Sensitivity);
+            foreignShare = Mathf.Clamp01(1f - recipeShare);
+            excess += ForeignWeight * Mathf.Max(0f, foreignShare - ForeignAllowance);
+            return Mathf.Clamp01(1f - excess * Sensitivity);
+        }
+
+        public static CocktailResult Evaluate(CocktailRecipe recipe, IReadOnlyDictionary<string, float> contents,
+            float totalVolume, float fill01, float mixedness = 1f, IReadOnlyDictionary<string, int> extras = null)
+        {
+            if (recipe == null || contents == null || totalVolume <= MinVolume || recipe.TotalParts <= 0f)
+                return new CocktailResult(0f, 0, 0f, 0f, 0f, 1f, 0f, Mathf.Clamp01(fill01), true);
+
+            // 1. Proportions of the liquids.
+            float composition = ComputeComposition(recipe, contents, totalVolume, out float foreign);
 
             // 2. Glass filled enough.
             float fill = Mathf.Clamp01(fill01);
