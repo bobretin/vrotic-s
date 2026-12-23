@@ -3894,6 +3894,7 @@ GameObject:
   - component: {fileID: 268479266}
   - component: {fileID: 268479265}
   - component: {fileID: 268479264}
+  - component: {fileID: 268479269}
   m_Layer: 0
   m_Name: Glass_Highball
   m_TagString: Untagged
@@ -4177,6 +4178,25 @@ MonoBehaviour:
   colourBlendSpeed: 5
   mixingDuration: 1.8
   unmixedTopBias: 0.75
+--- !u!114 &268479269
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 268479261}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 6f6823409fd24e14c83221a65d2a3419, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::MultiBar.Cocktails.CocktailHintDisplay
+  targetFill01: 0.8
+  fixedTargetVolume: 0
+  barMaterial: {fileID: 2100000, guid: cb03b26f47a154d49ad5e66ab09d22eb, type: 2}
+  barWidth: 0.13
+  heightAbove: 0.22
+  lingerSeconds: 4
+  pulsesEnabled: 1
 --- !u!1 &269346896
 GameObject:
   m_ObjectHideFlags: 0
@@ -4383,6 +4403,7 @@ GameObject:
   - component: {fileID: 305193256}
   - component: {fileID: 305193255}
   - component: {fileID: 305193254}
+  - component: {fileID: 305193259}
   m_Layer: 0
   m_Name: Glass_Martini
   m_TagString: Untagged
@@ -4666,6 +4687,25 @@ MonoBehaviour:
   colourBlendSpeed: 5
   mixingDuration: 1.8
   unmixedTopBias: 0.75
+--- !u!114 &305193259
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 305193251}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 6f6823409fd24e14c83221a65d2a3419, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::MultiBar.Cocktails.CocktailHintDisplay
+  targetFill01: 0.8
+  fixedTargetVolume: 0
+  barMaterial: {fileID: 2100000, guid: cb03b26f47a154d49ad5e66ab09d22eb, type: 2}
+  barWidth: 0.13
+  heightAbove: 0.22
+  lingerSeconds: 4
+  pulsesEnabled: 1
 --- !u!1 &329674977
 GameObject:
   m_ObjectHideFlags: 0
@@ -13504,6 +13544,7 @@ GameObject:
   - component: {fileID: 971446017}
   - component: {fileID: 971446016}
   - component: {fileID: 971446021}
+  - component: {fileID: 971446022}
   m_Layer: 0
   m_Name: Shaker_Body
   m_TagString: Untagged
@@ -13812,6 +13853,25 @@ MonoBehaviour:
   hapticsEnabled: 1
   strokeHapticAmplitude: 0.15
   doneHapticAmplitude: 0.7
+--- !u!114 &971446022
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 971446013}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 6f6823409fd24e14c83221a65d2a3419, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::MultiBar.Cocktails.CocktailHintDisplay
+  targetFill01: 0.8
+  fixedTargetVolume: 240
+  barMaterial: {fileID: 2100000, guid: cb03b26f47a154d49ad5e66ab09d22eb, type: 2}
+  barWidth: 0.13
+  heightAbove: 0.22
+  lingerSeconds: 4
+  pulsesEnabled: 1
 --- !u!1 &976442729
 GameObject:
   m_ObjectHideFlags: 0
@@ -14215,7 +14275,7 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 4704240698125147210, guid: 048249d9a15aa3c459399751e860bde7, type: 3}
       propertyPath: m_SizeDelta.x
-      value: 0
+      value: 91.91
       objectReference: {fileID: 0}
     - target: {fileID: 4704240698125147210, guid: 048249d9a15aa3c459399751e860bde7, type: 3}
       propertyPath: m_LocalPosition.x
@@ -18815,7 +18875,7 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 2243020122246761220, guid: 77e7c27b2c5525e4aa8cc9f99d654486, type: 3}
       propertyPath: m_SizeDelta.x
-      value: 0
+      value: 61.4
       objectReference: {fileID: 0}
     - target: {fileID: 2243020122246761220, guid: 77e7c27b2c5525e4aa8cc9f99d654486, type: 3}
       propertyPath: m_LocalPosition.x
@@ -18839,7 +18899,7 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 2243020122508800755, guid: 77e7c27b2c5525e4aa8cc9f99d654486, type: 3}
       propertyPath: m_SizeDelta.x
-      value: 0
+      value: 35.73
       objectReference: {fileID: 0}
     - target: {fileID: 2243020122508800755, guid: 77e7c27b2c5525e4aa8cc9f99d654486, type: 3}
       propertyPath: m_LocalPosition.x
@@ -18871,7 +18931,7 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 2243020122894124685, guid: 77e7c27b2c5525e4aa8cc9f99d654486, type: 3}
       propertyPath: m_SizeDelta.x
-      value: 0
+      value: 39.07
       objectReference: {fileID: 0}
     - target: {fileID: 2243020122894124685, guid: 77e7c27b2c5525e4aa8cc9f99d654486, type: 3}
       propertyPath: m_LocalPosition.x
@@ -18903,7 +18963,7 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 4750419573833148750, guid: 77e7c27b2c5525e4aa8cc9f99d654486, type: 3}
       propertyPath: m_SizeDelta.x
-      value: 0
+      value: 32.34
       objectReference: {fileID: 0}
     - target: {fileID: 4750419573833148750, guid: 77e7c27b2c5525e4aa8cc9f99d654486, type: 3}
       propertyPath: m_LocalPosition.x
@@ -18943,7 +19003,7 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 4750419574852684551, guid: 77e7c27b2c5525e4aa8cc9f99d654486, type: 3}
       propertyPath: m_SizeDelta.x
-      value: 0
+      value: 34.8
       objectReference: {fileID: 0}
     - target: {fileID: 4750419574852684551, guid: 77e7c27b2c5525e4aa8cc9f99d654486, type: 3}
       propertyPath: m_LocalPosition.x
@@ -18979,7 +19039,7 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 4750419575382347206, guid: 77e7c27b2c5525e4aa8cc9f99d654486, type: 3}
       propertyPath: m_SizeDelta.x
-      value: 0
+      value: 61.4
       objectReference: {fileID: 0}
     - target: {fileID: 4750419575382347206, guid: 77e7c27b2c5525e4aa8cc9f99d654486, type: 3}
       propertyPath: m_LocalPosition.x
@@ -19015,7 +19075,7 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 4750419575962273167, guid: 77e7c27b2c5525e4aa8cc9f99d654486, type: 3}
       propertyPath: m_SizeDelta.x
-      value: 0
+      value: 35.73
       objectReference: {fileID: 0}
     - target: {fileID: 4750419575962273167, guid: 77e7c27b2c5525e4aa8cc9f99d654486, type: 3}
       propertyPath: m_LocalPosition.x
@@ -22191,6 +22251,7 @@ GameObject:
   m_Component:
   - component: {fileID: 1607723438}
   - component: {fileID: 1607723437}
+  - component: {fileID: 1607723439}
   m_Layer: 0
   m_Name: CocktailSystem
   m_TagString: Untagged
@@ -22227,6 +22288,20 @@ Transform:
   m_Children: []
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &1607723439
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1607723436}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 43ababaffd12c0143acce896f03b3141, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::MultiBar.Cocktails.CocktailOrderStarter
+  startRecipe: {fileID: 11400000, guid: 636657d0b1af7744abf838a9a5cfe473, type: 2}
+  book: {fileID: 11400000, guid: 92184d8312da2414dac9900ec60e5b8e, type: 2}
 --- !u!1 &1624025054
 GameObject:
   m_ObjectHideFlags: 0
@@ -28667,6 +28742,7 @@ GameObject:
   - component: {fileID: 2055086019}
   - component: {fileID: 2055086018}
   - component: {fileID: 2055086017}
+  - component: {fileID: 2055086022}
   m_Layer: 0
   m_Name: Glass_Wine
   m_TagString: Untagged
@@ -28950,6 +29026,25 @@ MonoBehaviour:
   colourBlendSpeed: 5
   mixingDuration: 1.8
   unmixedTopBias: 0.75
+--- !u!114 &2055086022
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2055086014}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 6f6823409fd24e14c83221a65d2a3419, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::MultiBar.Cocktails.CocktailHintDisplay
+  targetFill01: 0.8
+  fixedTargetVolume: 0
+  barMaterial: {fileID: 2100000, guid: cb03b26f47a154d49ad5e66ab09d22eb, type: 2}
+  barWidth: 0.13
+  heightAbove: 0.22
+  lingerSeconds: 4
+  pulsesEnabled: 1
 --- !u!114 &2060525070 stripped
 MonoBehaviour:
   m_CorrespondingSourceObject: {fileID: 959415892777937080, guid: 36f09affcd2259a438e89eef001f2de6, type: 3}

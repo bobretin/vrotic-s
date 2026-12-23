@@ -121,6 +121,12 @@ namespace MultiBar.Liquids
         public int InFlightBatchCount => flightQueue.Count;
         public void SetFlowRate(float value) => flowRate = Mathf.Max(0.1f, value);
 
+        /// <summary>Raised whenever liquid leaves a source towards a receiving vessel: source, receiver, millilitres.</summary>
+        public static event System.Action<PouringSource, LiquidContainer, float> Poured;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStatics() => Poured = null;
+
         private void Reset() => container = GetComponent<LiquidContainer>();
 
         private void Awake()
@@ -309,6 +315,7 @@ namespace MultiBar.Liquids
                 {
                     LiquidPayload payload = container.ExtractLiquid(deliver);
                     flightQueue.Enqueue(container, target.Container, payload, lastFlightTime);
+                    Poured?.Invoke(this, target.Container, payload.Volume);
                 }
 
                 // Nowhere to go (no vessel below, or the receiver is full): the liquid is spilled.
